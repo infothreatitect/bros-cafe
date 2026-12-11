@@ -1,5 +1,5 @@
-# Bro's Cafe
+# The Food Exchange by Bros
 
-Bro's Cafe is a café management project currently in local setup.
+The Food Exchange by Bros is the café system for Bros café.
 
-The project uses PostgreSQL on Neon and Firebase local emulators during development. The planned frontend stack is React, TypeScript, and Tailwind CSS. Razorpay integration is planned for a later phase.
+Status: Phase 0 setup.

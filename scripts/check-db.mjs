@@ -36,20 +36,6 @@ function readDatabaseUrl() {
   return value;
 }
 
-function safeErrorCode(error) {
-  if (
-    typeof error === "object" &&
-    error !== null &&
-    "code" in error &&
-    typeof error.code === "string" &&
-    /^[A-Za-z0-9_]+$/.test(error.code)
-  ) {
-    return error.code;
-  }
-
-  return "UNKNOWN";
-}
-
 function normalizeSslMode(connectionString) {
   const connectionUrl = new URL(connectionString);
   const sslMode = connectionUrl.searchParams.get("sslmode");
@@ -63,6 +49,7 @@ function normalizeSslMode(connectionString) {
 
 async function checkDatabase() {
   let client;
+  let serverVersion;
 
   try {
     client = new Client({
@@ -72,27 +59,32 @@ async function checkDatabase() {
 
     await client.connect();
     const result = await client.query("SELECT version() AS server_version");
-    const serverVersion = result.rows[0]?.server_version;
+    serverVersion = result.rows[0]?.server_version;
 
     if (typeof serverVersion !== "string") {
       throw new Error("PostgreSQL did not return a server version.");
     }
 
-    console.log("Database connection OK");
-    console.log(serverVersion);
-  } catch (error) {
-    console.error(`Database connection failed (${safeErrorCode(error)}).`);
-    process.exitCode = 1;
-  } finally {
+    if (client) {
+      await client.end();
+      client = undefined;
+    }
+  } catch {
     if (client) {
       try {
         await client.end();
-      } catch (error) {
-        console.error(`Database client cleanup failed (${safeErrorCode(error)}).`);
-        process.exitCode = 1;
+      } catch {
+        // Keep all failure output generic.
       }
     }
+
+    console.error("Database connection failed.");
+    process.exitCode = 1;
+    return;
   }
+
+  console.log("Database connection OK");
+  console.log(serverVersion);
 }
 
 await checkDatabase();
