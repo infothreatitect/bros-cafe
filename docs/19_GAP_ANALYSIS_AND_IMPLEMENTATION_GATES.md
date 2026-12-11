@@ -27,8 +27,8 @@ The questionnaire has been answered and the selected rules are propagated in `21
 - Hardware goal Q25=B is recorded but carries a known compatibility risk; no claim of “any printer” should be made without testing.
 
 
-**Review date:** 27 October 2026  
-**Reviewed:** numbered documents 01–18, README, CHANGELOG, and `specs/openapi.yaml`  
+**Review date:** 27 October 2026
+**Reviewed:** numbered documents 01–18, README, CHANGELOG, and `specs/openapi.yaml`
 **Status:** audit of the draft documentation; recommendations here do not silently replace owner decisions.
 
 ## 1. Audit conclusion

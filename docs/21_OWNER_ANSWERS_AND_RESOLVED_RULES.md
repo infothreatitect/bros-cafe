@@ -1,7 +1,7 @@
 # 21 — Owner Answers and Resolved Rules
 
-**Version:** 1.3-draft  
-**Answer date:** 27 October 2026  
+**Version:** 1.3-draft
+**Answer date:** 27 October 2026
 **Status:** Answers recorded; implementation details and professional approvals remain where explicitly listed as open.
 
 This document translates the product owner's Q01–Q32 selections into implementation-facing rules. It is the recorded interpretation of the answers; use `17_DECISION_REGISTER.md` for the decision index and the relevant module specifications for normative module details. A chosen questionnaire option does not imply that a provider, tax position, legal approval, hardware model, or numerical threshold has been independently verified.

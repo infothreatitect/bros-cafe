@@ -1,7 +1,7 @@
 # Café Management Suite — Development Documentation Pack
 
-**Version:** 1.3-draft (Q01–Q32 answered and module decisions propagated)  
-**Prepared:** 27 October 2026  
+**Version:** 1.3-draft (Q01–Q32 answered and module decisions propagated)
+**Prepared:** 27 October 2026
 **Status:** Requirements baseline for developer review; not an authorization to begin implementation.
 
 This package is a stack-agnostic product and technical specification for a café operating system with a transparent, bounded, demand-based menu pricing engine. It records the decisions already made, proposes safe defaults where the user has not yet decided, and flags decisions that must be resolved before coding or pilot launch.

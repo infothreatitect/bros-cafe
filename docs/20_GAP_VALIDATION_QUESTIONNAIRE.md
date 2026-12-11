@@ -1,7 +1,7 @@
 # 20 — Gap Validation Questionnaire and Owner Decisions
 
-**Version:** 1.3-draft  
-**Prepared:** 27 October 2026  
+**Version:** 1.3-draft
+**Prepared:** 27 October 2026
 **Status:** Q01–Q32 answered by product owner on 27 October 2026. See `21_OWNER_ANSWERS_AND_RESOLVED_RULES.md` for recorded interpretation, open follow-ups and implementation impacts.
 
 ## How to use this questionnaire
