@@ -12,6 +12,7 @@
 - Enabled the Auth, Functions, Hosting, and Emulator UI services for the `demo-bros-cafe` project.
 - Added and applied the initial additive PostgreSQL migration for businesses, outlets, users, memberships, and append-only audit events.
 - Added database connection and migration commands without exposing `.env` values.
+- Added server-written audit events for staff-profile lookups and demo owner membership provisioning.
 
 ## Not included
 
@@ -21,7 +22,7 @@
 ## Next
 
 - Confirm the global Platform operator scope before adding role administration.
-- Add audited staff provisioning and authentication events.
+- Create a test account in the local Auth Emulator UI and run owner provisioning with its UID and email.
 - Add broader API and UI tests, then continue the operational foundation in roadmap order.
-- Define and verify the database backup and restore process.
-- Use a matching Node 22 runtime before any future deployment; local Functions emulation currently uses the installed Node 24 with a compatibility warning.
+- Define and verify the database backup and restore process (Neon provider backup settings and a non-production restore drill remain manual).
+- Use a matching Node 22 runtime for local Functions emulation before deployment; the installed Node 24 currently works but emits a compatibility warning.

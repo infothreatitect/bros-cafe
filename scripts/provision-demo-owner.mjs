@@ -13,7 +13,12 @@ async function verifyEmulatorAccount() {
   let response;
   try {
     response = await fetch(
-      "http://127.0.0.1:9099/emulator/v1/projects/demo-bros-cafe/accounts",
+      "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:lookup?key=dummy",
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ localId: [authUid] }),
+      },
     );
   } catch {
     throw new Error("The local Auth emulator is unavailable.");
@@ -30,20 +35,18 @@ async function verifyEmulatorAccount() {
     throw new Error("The local Auth emulator returned an invalid response.");
   }
 
-  if (typeof data !== "object" || data === null || !Array.isArray(data.users)) {
-    throw new Error("The local Auth emulator returned an invalid response.");
-  }
-
-  const accountExists = data.users.some(
-    (user) =>
-      typeof user === "object" &&
-      user !== null &&
-      "localId" in user &&
-      "email" in user &&
-      user.localId === authUid &&
-      user.email === email,
-  );
-  if (!accountExists) {
+  if (
+    typeof data !== "object" ||
+    data === null ||
+    !Array.isArray(data.users) ||
+    !data.users.some(
+      (user) =>
+        typeof user === "object" &&
+        user !== null &&
+        user.localId === authUid &&
+        user.email === email,
+    )
+  ) {
     throw new Error("The UID and email do not match a local Auth emulator account.");
   }
 }
@@ -88,10 +91,18 @@ try {
      RETURNING id`,
     [authUid, email],
   );
-  await client.query(
+  const membership = await client.query(
     `INSERT INTO memberships (user_id, business_id, role)
-     VALUES ($1, $2, 'Business owner')`,
+     VALUES ($1, $2, 'Business owner')
+     RETURNING id`,
     [user.rows[0].id, business.rows[0].id],
+  );
+  await client.query(
+    `INSERT INTO audit_events
+       (actor_user_id, business_id, action, entity_type, entity_id, reason, metadata)
+     VALUES ($1, $2, 'staff.membership.created', 'membership', $3,
+             'Demo Business owner provisioning', '{}'::jsonb)`,
+    [user.rows[0].id, business.rows[0].id, membership.rows[0].id],
   );
 
   await client.query("COMMIT");

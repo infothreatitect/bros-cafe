@@ -59,7 +59,7 @@ export const api = onRequest(async (req, res) => {
 
   try {
     const result = await getDatabasePool().query(
-      `SELECT m.id, m.role, o.name AS outlet_name
+      `SELECT u.id AS user_id, m.id, m.role, m.business_id, m.outlet_id, o.name AS outlet_name
        FROM users u
        JOIN memberships m ON m.user_id = u.id
        LEFT JOIN businesses b ON b.id = m.business_id
@@ -73,6 +73,15 @@ export const api = onRequest(async (req, res) => {
        ORDER BY m.created_at`,
       [identity.uid],
     )
+
+    for (const row of result.rows) {
+      await getDatabasePool().query(
+        `INSERT INTO audit_events
+           (actor_user_id, business_id, outlet_id, action, entity_type, entity_id, request_id, metadata)
+         VALUES ($1, $2, $3, 'auth.staff_profile.viewed', 'user', $4, $5, '{}'::jsonb)`,
+        [row.user_id, row.business_id, row.outlet_id, row.user_id, requestId],
+      )
+    }
 
     res.status(200).json({
       user: {
