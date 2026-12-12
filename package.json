@@ -9,6 +9,7 @@
     "build:functions": "npm run build --prefix functions"
   },
   "dependencies": {
+    "firebase-admin": "^14.6.0",
     "pg": "^8.23.1"
   }
 }

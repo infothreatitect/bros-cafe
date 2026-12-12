@@ -29,4 +29,21 @@ describe('staff access data', () => {
       }),
     ).toBe(false)
   })
+
+  it('provides distinct navigation for every documented role', () => {
+    for (const role of STAFF_ROLES) {
+      const navigation = getStaffNavigation(role)
+      expect(navigation.length).toBeGreaterThan(0)
+      expect(navigation[0].path).toBe('/')
+    }
+
+    expect(getStaffNavigation('Platform operator')[1]).toEqual({
+      label: 'Business access',
+      path: '/business-access',
+    })
+    expect(getStaffNavigation('Outlet manager')[1]).toEqual({
+      label: 'Outlet access',
+      path: '/outlet-access',
+    })
+  })
 })

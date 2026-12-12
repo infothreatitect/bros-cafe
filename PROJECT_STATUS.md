@@ -13,6 +13,8 @@
 - Added and applied the initial additive PostgreSQL migration for businesses, outlets, users, memberships, and append-only audit events.
 - Added database connection and migration commands without exposing `.env` values.
 - Added server-written audit events for staff-profile lookups and demo owner membership provisioning.
+- Created a synthetic local demo owner account and Business owner membership in the `demo-bros-cafe` Auth and Neon databases.
+- Added broader role-navigation tests and verified emulator routes after a clean restart.
 
 ## Not included
 
@@ -22,7 +24,6 @@
 ## Next
 
 - Confirm the global Platform operator scope before adding role administration.
-- Create a test account in the local Auth Emulator UI and run owner provisioning with its UID and email.
-- Add broader API and UI tests, then continue the operational foundation in roadmap order.
-- Define and verify the database backup and restore process (Neon provider backup settings and a non-production restore drill remain manual).
-- Use a matching Node 22 runtime for local Functions emulation before deployment; the installed Node 24 currently works but emits a compatibility warning.
+- Continue API, security, and UI tests as operational features are added.
+- Complete the Neon backup/restore drill and document RPO/RTO (requires Neon console/provider settings).
+- Use a matching Node 22 runtime for local Functions emulation before deployment; the host currently runs Node 24 and the emulator emits a compatibility warning.

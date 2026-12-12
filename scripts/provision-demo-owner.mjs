@@ -1,4 +1,6 @@
 import pg from "pg";
+import { initializeApp, deleteApp } from "firebase-admin/app";
+import { getAuth } from "firebase-admin/auth";
 import { normalizeSslMode, readDatabaseUrl } from "./lib/database-url.mjs";
 
 const { Client } = pg;
@@ -10,44 +12,26 @@ if (!authUid || !email || !businessName || businessName.length > 200) {
 }
 
 async function verifyEmulatorAccount() {
-  let response;
-  try {
-    response = await fetch(
-      "http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:lookup?key=dummy",
-      {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ localId: [authUid] }),
-      },
-    );
-  } catch {
-    throw new Error("The local Auth emulator is unavailable.");
+  if (process.env.FIREBASE_AUTH_EMULATOR_HOST !== "127.0.0.1:9099") {
+    throw new Error("Demo provisioning requires the local Auth emulator.");
   }
 
-  if (!response.ok) {
+  let app;
+  try {
+    app = initializeApp({ projectId: "demo-bros-cafe" }, "demo-owner-provisioning");
+    const account = await getAuth(app).getUser(authUid);
+    if (account.email !== email) {
+      throw new Error("The UID and email do not match a local Auth emulator account.");
+    }
+  } catch (error) {
+    if (error instanceof Error && error.message.includes("do not match")) {
+      throw error;
+    }
     throw new Error("The local Auth emulator account check failed.");
-  }
-
-  let data;
-  try {
-    data = await response.json();
-  } catch {
-    throw new Error("The local Auth emulator returned an invalid response.");
-  }
-
-  if (
-    typeof data !== "object" ||
-    data === null ||
-    !Array.isArray(data.users) ||
-    !data.users.some(
-      (user) =>
-        typeof user === "object" &&
-        user !== null &&
-        user.localId === authUid &&
-        user.email === email,
-    )
-  ) {
-    throw new Error("The UID and email do not match a local Auth emulator account.");
+  } finally {
+    if (app) {
+      await deleteApp(app);
+    }
   }
 }
 
