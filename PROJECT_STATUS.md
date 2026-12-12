@@ -14,6 +14,7 @@
 - Added database connection and migration commands without exposing `.env` values.
 - Added server-written audit events for staff-profile lookups and demo owner membership provisioning.
 - Created a synthetic local demo owner account and Business owner membership in the `demo-bros-cafe` Auth and Neon databases.
+- Verified a local dummy Business owner login through the browser workspace.
 - Added broader role-navigation tests and verified emulator routes after a clean restart.
 
 ## Not included
