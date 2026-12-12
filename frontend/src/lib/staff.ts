@@ -31,11 +31,21 @@ const staffNavigation: Record<StaffRole, StaffNavigationItem[]> = {
   'Platform operator': [
     { label: 'Platform overview', path: '/' },
     { label: 'Business access', path: '/business-access' },
+    { label: 'Audit log', path: '/audit' },
   ],
   'Business owner': [
     { label: 'Overview', path: '/' },
+    { label: 'POS', path: '/pos' },
+    { label: 'Orders', path: '/orders' },
+    { label: 'Kitchen display', path: '/kds' },
+    { label: 'Menu', path: '/menu' },
+    { label: 'Pricing', path: '/pricing' },
+    { label: 'Tables & QR', path: '/tables' },
+    { label: 'Payments', path: '/payments' },
+    { label: 'Reports', path: '/reports' },
     { label: 'Staff access', path: '/staff-access' },
     { label: 'Business settings', path: '/business-settings' },
+    { label: 'Audit log', path: '/audit' },
   ],
   'Outlet manager': [
     { label: 'Outlet overview', path: '/' },

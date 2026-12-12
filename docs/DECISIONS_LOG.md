@@ -19,3 +19,4 @@
 - The first additive migration creates only identity, membership, business/outlet foundation, and append-only audit tables. Operational café tables and features are not included yet.
 - The initial membership constraints treat Platform operator as a global role, Business owner as business-scoped, and Outlet manager, Cashier, and Kitchen staff as outlet-scoped. Confirm this scope before expanding role administration.
 - Staff profile lookups and demo owner membership provisioning create append-only audit events. The local Auth Emulator UI is the only source for demo test accounts.
+- The Phase 1 operational demo includes menu, table, quote, order, tender, KDS, report, audit, POS, and public QR UI. Dynamic pricing, live gateway payments, final tax invoicing, offline sync, and live Firebase remain disabled until their documented approval gates are complete.

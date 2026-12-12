@@ -63,10 +63,15 @@ try {
     throw new Error("This account already has an active Business owner membership.");
   }
 
-  const business = await client.query(
-    "INSERT INTO businesses (name) VALUES ($1) RETURNING id",
-    [businessName],
+  let business = await client.query(
+    "SELECT id FROM businesses ORDER BY created_at LIMIT 1",
   );
+  if (business.rowCount === 0) {
+    business = await client.query(
+      "INSERT INTO businesses (name) VALUES ($1) RETURNING id",
+      [businessName],
+    );
+  }
   const user = await client.query(
     `INSERT INTO users (auth_provider, auth_subject, email)
      VALUES ('firebase', $1, $2)

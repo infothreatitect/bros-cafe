@@ -16,15 +16,20 @@
 - Created a synthetic local demo owner account and Business owner membership in the `demo-bros-cafe` Auth and Neon databases.
 - Verified a local dummy Business owner login through the browser workspace.
 - Added broader role-navigation tests and verified emulator routes after a clean restart.
+- Added a migrated operational foundation for menu categories/items, tables, quotes, orders, payment allocations, and kitchen tickets.
+- Added server-authoritative Functions endpoints for menu, quotes, orders, tenders, tables, KDS transitions, reports, and audit history.
+- Rebuilt the staff workspace and login with a responsive Liquid Glass / glassmorphism visual system.
+- Added a demo-only public QR menu page and five-minute server quote endpoint.
 
 ## Not included
 
-- Menu, POS, kitchen display, QR ordering, payments, or pricing features.
+- Live dynamic pricing activation, production Razorpay payments, final CA-approved tax invoicing, and pilot hardware integration.
 - Production Firebase, deployment, billing, or Firebase login.
 
 ## Next
 
-- Confirm the global Platform operator scope before adding role administration.
-- Continue API, security, and UI tests as operational features are added.
+- Confirm the global Platform operator scope before expanding role administration.
+- Complete end-to-end browser test timing for cold-start Functions requests.
+- Continue pricing worker, loyalty ledger, offline sync, and security test implementation.
 - Complete the Neon backup/restore drill and document RPO/RTO (requires Neon console/provider settings).
 - Use a matching Node 22 runtime for local Functions emulation before deployment; the host currently runs Node 24 and the emulator emits a compatibility warning.
