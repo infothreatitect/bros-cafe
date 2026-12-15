@@ -1,6 +1,6 @@
 # 17 — Decision Register and Open Items
 
-**Updated:** 27 October 2026 — Q01–Q32 responses recorded (v1.3-draft).
+**Updated:** 15 December 2026 — Q01–Q32 and follow-up scope/setup answers recorded (v1.4-draft).
 
 This register prevents assumptions from becoming accidental product requirements. Status: `CONFIRMED` means the owner selected it; `PROPOSED` means recommendation only; `OPEN` must be decided before the affected feature is built or launched.
 
@@ -43,7 +43,7 @@ This register prevents assumptions from becoming accidental product requirements
 
 | ID | Open decision | Recommended next action |
 |---|---|---|
-| O-001 | Exact frontend framework, backend runtime, database, hosting and auth provider | Choose before repository scaffold/migrations. Keep the architecture modular and server-authoritative. |
+| O-001 | Exact frontend framework, backend runtime, database, hosting and auth provider | PARTIALLY RESOLVED by follow-up: Vite frontend, Firebase Auth Emulator Suite for local named email/password sign-in, and Neon PostgreSQL. Exact backend runtime/hosting and production auth connection remain to be confirmed before deployment. Keep the architecture modular and server-authoritative. |
 | O-002 | Which gateway (merchant-approved provider) | OPEN P0 per Q17=D: verify merchant eligibility and café preference, then choose one provider after checking UPI/cards, refunds, webhooks, settlement reporting and sandbox. Adapter boundary is required. |
 | O-003 | Offline promise: single POS local queue vs true multi-device LAN POS/KDS | RESOLVED: offline-lite is confirmed; one registered POS device queues sales at fixed/base price; multi-device KDS is not guaranteed during outage. Full LAN mode is out of MVP. |
 | O-004 | Invoice numbering and receipt behavior during outage | OPEN P0: CA must approve provisional receipt vs. blocking offline sales or another compliant numbering method before offline sales are enabled. |
@@ -99,13 +99,13 @@ Every change to a confirmed decision must record: decision ID, new value, reason
 | D-044 / Q27 | Named staff users, roles, quick PIN re-auth where appropriate, manager auth for overrides/refunds, short idle lock; no shared accounts for audited actions. | CONFIRMED; exact identity/session implementation depends on stack. |
 | D-045 / Q28 | Minimise customer data; separate marketing consent; support access/deletion subject to legal/accounting retention; keep required financial records. | CONFIRMED; concrete retention windows open P1. |
 | D-046 / Q29 | No recipe costing/supplier purchase/ingredient deduction in MVP; manual availability and optional simple quantity counts only. | CONFIRMED |
-| D-047 / Q30 | Architecture must support relational transactions, server-side logic, workers, tenant isolation, authentication, migrations, observability and tested deploy pipeline. | CONFIRMED principles; exact stack OPEN P0. |
+| D-047 / Q30 | Architecture must support relational transactions, server-side logic, workers, tenant isolation, authentication, migrations, observability and tested deploy pipeline. | CONFIRMED principles; Vite, local Auth emulator and Neon are confirmed; backend runtime and hosting remain open. |
 | D-048 / Q31 | Stable-price baseline first; pre-register measurable pilot targets; stop on billing mismatch, duplicate charge/order, customer harm or rule violation. | CONFIRMED approach; numeric thresholds/duration OPEN P1. |
 | D-049 / Q32 | Daily reconciliation owner, cash variance process, audit visibility, backup/restore drill, incident escalation, time-limited audited support access. | CONFIRMED; assign personnel and run drills before pilot. |
 
 ## Gap validation questionnaire (v1.3-draft; responses recorded)
 
-The following questions remain **OPEN** until the owner responds in `20_GAP_VALIDATION_QUESTIONNAIRE.md`. The questionnaire has the full options and recommended defaults; this table is the tracking index.
+All Q01–Q32 responses are recorded in `20_GAP_VALIDATION_QUESTIONNAIRE.md`. The table tracks remaining configuration values, professional approvals and implementation details that are still open.
 
 | Question IDs | Area | Status | Affected documents |
 |---|---|---|---|
@@ -114,6 +114,32 @@ The following questions remain **OPEN** until the owner responds in `20_GAP_VALI
 | Q17–Q21 | Gateway, taxes, discounts, offline invoicing and exception handling | ANSWERED; provider/CA decisions remain open | 06, 08, 09, 13 |
 | Q22–Q25 | Offline contract, fixed base price, device security and hardware | ANSWERED; queue and hardware risks remain | 07, 08, 10, 14 |
 | Q26–Q29 | Loyalty, staff authentication, customer data retention and inventory scope | ANSWERED; configuration values remain | 08, 10, 12 |
-| Q30–Q32 | Technology stack, pilot gates, accounting and operational controls | ANSWERED; exact stack and pilot thresholds remain open | 07, 13, 14, 15 |
+| Q30–Q32 | Technology stack, pilot gates, accounting and operational controls | ANSWERED; Vite, local Auth emulator and Neon are confirmed; remaining stack details and pilot thresholds remain open | 07, 13, 14, 15 |
+
+## Follow-up owner answers (2026-12-15)
+
+| Decision ID | Owner answer | Status / implementation detail |
+|---|---|---|
+| D-050 | Phase 1 is foundation and staff shell only. Menu and POS follow in Phase 2; KDS follows those. | CONFIRMED. Local development setup is called the **Setup phase** and is distinct from roadmap Phase 0, business readiness. |
+| D-051 | Three delivery tiers: Tier 1 opening-day staff login/roles, marked menu/add-ons, server-priced POS, KDS, counter cash/UPI recording and daily sales summary; Tier 2 QR table ordering/pay-at-counter and verified Razorpay on-screen UPI QR, cut first if late; Tier 3 watch-only pricing, loyalty, offline POS and advanced reports after opening. | CONFIRMED. These are not backlog P0/P1/P2 labels. See `docs/03_SCOPE_AND_ROADMAP.md` for phase sequencing. |
+| D-052 | Use Vite. | CONFIRMED for the frontend; do not infer that this resolves backend runtime or production hosting. |
+| D-053 | Staff use named email/password sign-in on the Firebase Auth Emulator; public sign-up is disabled. | CONFIRMED for local development. No platform operator role in the pilot. Pilot roles are Business owner, Outlet manager, Cashier and Kitchen staff. |
+| D-054 | Use the owner/migration login only for schema migrations and a separate least-privilege runtime database login. | CONFIRMED. Runtime application credentials must not have migration/owner privileges. |
+| D-055 | Integration tests use a separate Neon test branch or database. Keep one business and one outlet, and retain both IDs in every table. | CONFIRMED. Recommended setup: create a `bros-cafe-test` branch in the existing Neon project, based on the development branch, before the first database-backed staff slice or integration test. Use its separate connection string only as local `TEST_DATABASE_URL`/Codespaces secret; do not commit it or use production data. No new Neon project is needed. |
+| D-056 | Canonical routes confirmed by owner: `POST /orders/{orderId}/tenders` and `POST /offline/sync`. | CONFIRMED. The route proposals below resolve the remaining conflicts and require owner approval before becoming the API contract. |
+
+### Remaining canonical route proposals — approval required
+
+All paths are under `/api/v1`.
+
+| Operation | Proposed canonical route | Conflicting route / note |
+|---|---|---|
+| Read outlet menu | `GET /outlets/{outletId}/menu` | Replaces the competing `/public/menu` path. Any guest request must be bound to a valid QR token that resolves to the same outlet; a client-supplied outlet ID alone is not authorization. |
+| Create menu item | `POST /outlets/{outletId}/menu/items` | Replaces `/admin/menu/items`. |
+| Update menu item | `PATCH /outlets/{outletId}/menu/items/{itemId}` | Replaces `/admin/menu/items/{itemId}`. |
+| Record an order tender | `POST /orders/{orderId}/tenders` | Replaces `/pos/orders/{orderId}/tenders`; confirmed above. |
+| Synchronize offline operations | `POST /offline/sync` | Replaces `/pos/sync/batch`; confirmed above. |
+
+The route list is a proposal, not implementation authorization. Obtain owner approval before updating the canonical API contract or building these endpoints.
 
 Answers to Q01–Q32 must be reconciled with existing open items O-001 through O-017; do not create competing decisions where an existing ID already covers the same topic. After validation, replace generic `OPEN` entries with owner decisions, add any new decision IDs required, and update acceptance tests.
