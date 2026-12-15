@@ -29,8 +29,9 @@ The owner is a beginner. Explain things in simple language. Work on one task at 
 Check status before work. Make logical commits with clear messages. Never commit secrets.
 
 ## Session start (do this every time)
-- Print the current folder path and confirm it ends in \bros-cafe. If not, stop and tell me.
+- Print the current folder path. It should be /workspaces/bros-cafe (Codespaces) or the local bros-cafe folder. If it is neither, stop and tell me.
 - Run git status and tell me the result before changing anything.
-- On this Windows machine, run Firebase as: npx firebase-tools
+- Check which shell I am using (bash in Codespaces, PowerShell on Windows) and give me commands for that shell only.
+- Run Firebase as: npx firebase-tools
 - Never open, print or ask for the contents of .env or any connection string.
 - When you ask me a question, I will answer only "Yes" or "No" unless you ask for a non-secret choice.
