@@ -4,6 +4,7 @@ import { onRequest } from 'firebase-functions/v2/https'
 import type { Request, Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { getDatabasePool } from './database'
+import { calculateTaxMinor, isAllowedKitchenTransition } from './domain'
 import {
   authorizeStaffEndpoint,
   isPublicQrRoutesEnabled,
@@ -427,7 +428,19 @@ async function handleQuote(req: Request, res: Response, requestId: string) {
       return
     }
     const lineSubtotal = item.base_price_minor * line.quantity
-    const lineTax = Math.floor((lineSubtotal * item.tax_rate_basis_points) / 10000)
+    if (!Number.isSafeInteger(lineSubtotal) || subtotal + lineSubtotal > 2_147_483_647) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
+      return
+    }
+    const lineTax = calculateTaxMinor(lineSubtotal, item.tax_rate_basis_points)
+    if (
+      lineTax === null
+      || tax + lineTax > 2_147_483_647
+      || subtotal + lineSubtotal + tax + lineTax > 2_147_483_647
+    ) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
+      return
+    }
     subtotal += lineSubtotal
     tax += lineTax
     snapshotLines.push({ itemId: item.id, name: item.name, quantity: line.quantity, unitPriceMinor: item.base_price_minor })
@@ -648,12 +661,18 @@ async function handleKdsTransition(req: Request, res: Response, requestId: strin
     const ticket = await client.query(
       `SELECT t.id, t.status, t.order_id FROM kitchen_tickets t
        JOIN orders o ON o.id = t.order_id
-       WHERE t.id = $1 AND t.outlet_id = $2 AND o.business_id = $3 AND o.outlet_id = $2`,
+       WHERE t.id = $1 AND t.outlet_id = $2 AND o.business_id = $3 AND o.outlet_id = $2
+       FOR UPDATE OF t`,
       [ticketId, context.outletId, context.businessId],
     )
     if (ticket.rowCount === 0) {
       await client.query('ROLLBACK')
       res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
+      return
+    }
+    if (!isAllowedKitchenTransition(ticket.rows[0].status, body.status)) {
+      await client.query('ROLLBACK')
+      res.status(409).json({ error: { code: 'INVALID_STATE_TRANSITION', request_id: requestId } })
       return
     }
     await client.query(
