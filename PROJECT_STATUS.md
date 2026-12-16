@@ -24,6 +24,7 @@
 - Rejected multiple active memberships and made the frontend display only the membership and permissions returned by the server.
 - Added frontend route guards with an access-denied screen, and disabled public menu/quote/QR routes by default pending QR-token validation.
 - Added database-free authorization tests for every staff endpoint/role pair, membership ambiguity, cross-business/outlet scope, public-route defaults, and frontend route permissions.
+- Expanded authorization test output with named endpoint/role cases and an in-memory resource fixture that excludes another outlet and business.
 
 ## Not included
 
