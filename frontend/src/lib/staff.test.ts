@@ -1,49 +1,45 @@
 import { describe, expect, it } from 'vitest'
-import { getStaffNavigation, isStaffProfile, STAFF_ROLES } from './staff'
+import {
+  getStaffNavigation,
+  hasStaffRoutePermission,
+  isPublicQrRoutesEnabled,
+  isStaffProfile,
+} from './staff'
 
-describe('staff access data', () => {
-  it('uses the documented staff roles and role-specific navigation', () => {
-    expect(STAFF_ROLES).toEqual([
-      'Platform operator',
-      'Business owner',
-      'Outlet manager',
-      'Cashier',
-      'Kitchen staff',
+describe('staff route access', () => {
+  it('shows and guards routes using the server-provided permissions', () => {
+    const cashierPermissions = ['profile.read', 'menu.read', 'orders.read', 'orders.create']
+    const kitchenPermissions = ['profile.read', 'kds.read', 'kds.transition', 'station.read']
+
+    expect(getStaffNavigation(cashierPermissions).map((item) => item.path)).toEqual([
+      '/',
+      '/pos',
+      '/orders',
+      '/menu',
+      '/my-permissions',
     ])
-    expect(getStaffNavigation('Cashier')).toEqual([
-      { label: 'Staff overview', path: '/' },
-      { label: 'My permissions', path: '/my-permissions' },
-    ])
-    expect(getStaffNavigation('Kitchen staff')).not.toEqual(getStaffNavigation('Cashier'))
-    expect(getStaffNavigation('Business owner')).toContainEqual({
-      label: 'Staff access',
-      path: '/staff-access',
-    })
+    expect(hasStaffRoutePermission('/menu', cashierPermissions)).toBe(true)
+    expect(hasStaffRoutePermission('/kds', cashierPermissions)).toBe(false)
+    expect(hasStaffRoutePermission('/kds', kitchenPermissions)).toBe(true)
+    expect(hasStaffRoutePermission('/business-access', ['*'])).toBe(false)
   })
 
-  it('rejects unknown roles in a server profile', () => {
-    expect(
-      isStaffProfile({
-        user: { uid: 'user-1', email: 'staff@example.test' },
-        memberships: [{ id: 'membership-1', role: 'Guest/customer' }],
-      }),
-    ).toBe(false)
-  })
-
-  it('provides distinct navigation for every documented role', () => {
-    for (const role of STAFF_ROLES) {
-      const navigation = getStaffNavigation(role)
-      expect(navigation.length).toBeGreaterThan(0)
-      expect(navigation[0].path).toBe('/')
+  it('requires exactly one valid pilot membership and a permissions list', () => {
+    const profile = {
+      user: { uid: 'user-1', email: 'staff@example.test' },
+      memberships: [{ id: 'membership-1', role: 'Cashier' }],
+      permissions: ['profile.read'],
     }
 
-    expect(getStaffNavigation('Platform operator')[1]).toEqual({
-      label: 'Business access',
-      path: '/business-access',
-    })
-    expect(getStaffNavigation('Outlet manager')[1]).toEqual({
-      label: 'Outlet access',
-      path: '/outlet-access',
-    })
+    expect(isStaffProfile(profile)).toBe(true)
+    expect(isStaffProfile({ ...profile, memberships: [...profile.memberships, profile.memberships[0]] })).toBe(false)
+    expect(isStaffProfile({ ...profile, permissions: undefined })).toBe(false)
+    expect(isStaffProfile({ ...profile, memberships: [{ id: 'membership-1', role: 'Platform operator' }] })).toBe(false)
+  })
+
+  it('keeps public QR routes disabled unless explicitly enabled', () => {
+    expect(isPublicQrRoutesEnabled(undefined)).toBe(false)
+    expect(isPublicQrRoutesEnabled('false')).toBe(false)
+    expect(isPublicQrRoutesEnabled('true')).toBe(true)
   })
 })
