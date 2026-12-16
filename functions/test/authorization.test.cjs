@@ -43,6 +43,40 @@ test('unmapped staff endpoints are denied by default', () => {
   })
 })
 
+test('cashiers can manage table status and read kitchen tickets without transitions or audit access', () => {
+  for (const [method, path] of [
+    ['GET', '/tables'],
+    ['PATCH', '/tables/table-1'],
+    ['GET', '/kds/tickets'],
+  ]) {
+    assert.equal(authorizeStaffEndpoint('Cashier', method, path).allowed, true)
+  }
+  for (const [method, path] of [
+    ['POST', '/kds/tickets/ticket-1/transitions'],
+    ['GET', '/reports/summary'],
+    ['GET', '/audit'],
+    ['POST', '/tables/table-1/qr'],
+    ['POST', '/tables/table-1/qr/revoke'],
+  ]) {
+    assert.deepEqual(authorizeStaffEndpoint('Cashier', method, path), {
+      allowed: false,
+      status: 403,
+      code: 'FORBIDDEN',
+    })
+  }
+})
+
+test('QR issue and revoke permissions are restricted to owners and outlet managers', () => {
+  for (const role of ['Business owner', 'Outlet manager']) {
+    assert.equal(authorizeStaffEndpoint(role, 'POST', '/tables/table-1/qr').allowed, true)
+    assert.equal(authorizeStaffEndpoint(role, 'POST', '/tables/table-1/qr/revoke').allowed, true)
+  }
+  for (const role of ['Cashier', 'Kitchen staff']) {
+    assert.equal(authorizeStaffEndpoint(role, 'POST', '/tables/table-1/qr').allowed, false)
+    assert.equal(authorizeStaffEndpoint(role, 'POST', '/tables/table-1/qr/revoke').allowed, false)
+  }
+})
+
 test('rejects multiple active memberships instead of choosing one', () => {
   const membership = {
     membershipId: 'membership-1',

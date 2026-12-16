@@ -35,7 +35,7 @@ const staffNavigation: StaffNavigationItem[] = [
   { label: 'Kitchen display', path: '/kds', permission: 'kds.read' },
   { label: 'Menu', path: '/menu', permission: 'menu.read' },
   { label: 'Pricing', path: '/pricing', permission: 'pricing.read' },
-  { label: 'Tables & QR', path: '/tables', permission: 'tables.read' },
+  { label: 'Tables', path: '/tables', permission: 'tables.read' },
   { label: 'Payments', path: '/payments', permission: 'payments.tender.record' },
   { label: 'Reports', path: '/reports', permission: 'reports.financial.read' },
   { label: 'Staff access', path: '/staff-access', permission: 'users.manage' },

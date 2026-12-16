@@ -651,6 +651,25 @@ async function handleTender(req: Request, res: Response, requestId: string, orde
 async function handleKds(req: Request, res: Response, requestId: string) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
+  if (context.role === 'Cashier') {
+    const result = await getDatabasePool().query(
+      `SELECT o.order_number, tables.label AS table_label, t.status,
+              COALESCE(json_agg(json_build_object(
+                'name', l.name_snapshot, 'quantity', l.quantity
+              ) ORDER BY l.id) FILTER (WHERE l.id IS NOT NULL), '[]'::json) AS items
+       FROM kitchen_tickets t
+       JOIN orders o ON o.id = t.order_id
+       LEFT JOIN tables ON tables.id = o.table_id
+         AND tables.business_id = o.business_id AND tables.outlet_id = o.outlet_id
+       LEFT JOIN order_lines l ON l.order_id = o.id
+       WHERE t.outlet_id = $1 AND o.business_id = $2 AND o.outlet_id = $1
+       GROUP BY t.id, o.order_number, tables.label
+       ORDER BY t.created_at DESC`,
+      [context.outletId, context.businessId],
+    )
+    res.status(200).json({ tickets: result.rows, request_id: requestId })
+    return
+  }
   const result = await getDatabasePool().query(
     `SELECT t.id, t.status, t.station_name, t.created_at,
             o.order_number, o.channel, o.table_id, o.note, o.payment_status,

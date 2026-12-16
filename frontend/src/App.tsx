@@ -55,6 +55,12 @@ type TicketRow = {
   payment_status: string
   items: Array<{ name: string; quantity: number }>
 }
+type CashierKitchenTicket = {
+  order_number: string
+  table_label: string | null
+  status: string
+  items: Array<{ name: string; quantity: number }>
+}
 
 async function apiFetch<T>(path: string, user: User, options?: RequestInit): Promise<T> {
   const token = await user.getIdToken()
@@ -401,6 +407,53 @@ function KDSPage({ user }: { user: User }) {
   )
 }
 
+function CashierKitchenPage({ user }: { user: User }) {
+  const [tickets, setTickets] = useState<CashierKitchenTicket[]>([])
+  const [message, setMessage] = useState('')
+  const load = useCallback(() => apiFetch<{ tickets: CashierKitchenTicket[] }>('/api/kds/tickets', user), [user])
+  const refresh = useCallback(async () => {
+    try {
+      const data = await load()
+      setTickets(data.tickets)
+      setMessage('')
+    } catch {
+      setMessage('Could not load kitchen orders.')
+    }
+  }, [load])
+  useEffect(() => {
+    let active = true
+    void load().then((data) => {
+      if (active) {
+        setTickets(data.tickets)
+        setMessage('')
+      }
+    }).catch(() => {
+      if (active) setMessage('Could not load kitchen orders.')
+    })
+    return () => { active = false }
+  }, [load])
+  return (
+    <section>
+      <PageHeader eyebrow="KITCHEN · READ ONLY" title="Kitchen orders" action={<button className="quiet-button" onClick={() => void refresh()}>Refresh</button>} />
+      {message && <p className="notice glass-panel" role="status">{message}</p>}
+      <div className="kds-grid">
+        {tickets.map((ticket) => (
+          <article className="kds-card glass-panel" key={ticket.order_number}>
+            <div className="kds-card-head">
+              <div><p className="eyebrow">TABLE {ticket.table_label ?? '—'}</p><h2>{ticket.order_number}</h2></div>
+              <span className="status-chip">{ticket.status}</span>
+            </div>
+            <div className="kds-items">
+              {ticket.items.map((item, index) => <div key={`${item.name}-${index}`}><strong>{item.quantity}×</strong><span>{item.name}</span></div>)}
+            </div>
+          </article>
+        ))}
+        {tickets.length === 0 && !message && <article className="panel glass-panel"><p className="empty-state">No kitchen orders.</p></article>}
+      </div>
+    </section>
+  )
+}
+
 function MenuPage({ user }: { user: User }) {
   const [categories, setCategories] = useState<MenuCategory[]>([])
   const [message, setMessage] = useState('')
@@ -513,15 +566,17 @@ function CashierPaymentsPage({ user }: { user: User }) {
   const [busyOrderId, setBusyOrderId] = useState<string | null>(null)
   const tenderKeys = useRef<Record<string, string>>({})
   const load = useCallback(async () => {
-    try {
-      const data = await apiFetch<{ orders: CashCollectionOrder[] }>('/api/cash-collection', user)
-      setOrders(data.orders)
-      setMessage('')
-    } catch {
-      setMessage('Could not load unpaid orders.')
-    }
+    return await apiFetch<{ orders: CashCollectionOrder[] }>('/api/cash-collection', user)
   }, [user])
-  useEffect(() => { void load() }, [load])
+  useEffect(() => {
+    let active = true
+    void load().then((data) => {
+      if (active) setOrders(data.orders)
+    }).catch(() => {
+      if (active) setMessage('Could not load unpaid orders.')
+    })
+    return () => { active = false }
+  }, [load])
 
   async function recordCash(order: CashCollectionOrder) {
     if (order.amount_due_minor <= 0 || busyOrderId) return
@@ -536,7 +591,12 @@ function CashierPaymentsPage({ user }: { user: User }) {
       })
       delete tenderKeys.current[order.id]
       setMessage(`Cash recorded for ${order.order_number}.`)
-      await load()
+      try {
+        const data = await load()
+        setOrders(data.orders)
+      } catch {
+        setMessage(`Cash was recorded for ${order.order_number}, but the list could not be refreshed.`)
+      }
     } catch {
       setMessage('Cash was not recorded. You can safely retry.')
     } finally {
@@ -741,7 +801,7 @@ function StaffApplication({ user, profile }: { user: User; profile: StaffProfile
           <Route path="/" element={<StaffRoute path="/" profile={profile}><OverviewPage user={user} /></StaffRoute>} />
           <Route path="/pos" element={<StaffRoute path="/pos" profile={profile}><POSPage user={user} /></StaffRoute>} />
           <Route path="/orders" element={<StaffRoute path="/orders" profile={profile}><OrdersPage user={user} /></StaffRoute>} />
-          <Route path="/kds" element={<StaffRoute path="/kds" profile={profile}><KDSPage user={user} /></StaffRoute>} />
+          <Route path="/kds" element={<StaffRoute path="/kds" profile={profile}>{profile.permissions.includes('kds.transition') ? <KDSPage user={user} /> : <CashierKitchenPage user={user} />}</StaffRoute>} />
           <Route path="/menu" element={<StaffRoute path="/menu" profile={profile}><MenuPage user={user} /></StaffRoute>} />
           <Route path="/pricing" element={<StaffRoute path="/pricing" profile={profile}><PricingPage /></StaffRoute>} />
           <Route path="/tables" element={<StaffRoute path="/tables" profile={profile}><TablesPage user={user} /></StaffRoute>} />

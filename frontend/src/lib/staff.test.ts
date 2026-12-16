@@ -8,21 +8,34 @@ import {
 
 describe('staff route access', () => {
   it('shows and guards routes using the server-provided permissions', () => {
-    const cashierPermissions = ['profile.read', 'menu.read', 'orders.read', 'orders.create', 'payments.tender.record']
+    const cashierPermissions = [
+      'profile.read',
+      'menu.read',
+      'orders.read',
+      'orders.create',
+      'payments.tender.record',
+      'tables.read',
+      'tables.update',
+      'kds.read',
+    ]
     const kitchenPermissions = ['profile.read', 'kds.read', 'kds.transition', 'station.read']
 
     expect(getStaffNavigation(cashierPermissions).map((item) => item.path)).toEqual([
       '/',
       '/pos',
       '/orders',
+      '/kds',
       '/menu',
+      '/tables',
       '/payments',
       '/my-permissions',
     ])
     expect(hasStaffRoutePermission('/menu', cashierPermissions)).toBe(true)
+    expect(hasStaffRoutePermission('/tables', cashierPermissions)).toBe(true)
+    expect(hasStaffRoutePermission('/kds', cashierPermissions)).toBe(true)
     expect(hasStaffRoutePermission('/payments', cashierPermissions)).toBe(true)
     expect(hasStaffRoutePermission('/payments', ['reports.financial.read'])).toBe(false)
-    expect(hasStaffRoutePermission('/kds', cashierPermissions)).toBe(false)
+    expect(hasStaffRoutePermission('/kds', ['profile.read'])).toBe(false)
     expect(hasStaffRoutePermission('/kds', kitchenPermissions)).toBe(true)
     expect(hasStaffRoutePermission('/business-access', ['*'])).toBe(false)
   })
