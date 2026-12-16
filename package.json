@@ -1,5 +1,15 @@
 {
+  "scripts": {
+    "check:db": "node scripts/check-db.mjs",
+    "db:migrate": "node scripts/migrate.mjs",
+    "provision:demo-owner": "node scripts/provision-demo-owner.mjs",
+    "build:frontend": "npm run build --prefix frontend",
+    "test:frontend": "npm test --prefix frontend",
+    "lint:frontend": "npm run lint --prefix frontend",
+    "build:functions": "npm run build --prefix functions"
+  },
   "dependencies": {
+    "firebase-admin": "^14.6.0",
     "pg": "^8.23.1"
   }
 }

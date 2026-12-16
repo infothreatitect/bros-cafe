@@ -3,15 +3,16 @@
 ## Confirmed setup decisions
 
 - Neon PostgreSQL is the only connected cloud service for now. Use its free plan while building.
-- Firebase runs locally in the Emulator Suite until a later connection phase.
+- Firebase runs locally in the Emulator Suite with a `demo-` project ID until a later connection phase.
 - Use Firebase Auth and Cloud Functions from the start of application development. Use the Functions emulator when function code exists.
-- Use Vite for the frontend, with React, TypeScript, and Tailwind CSS.
-- Staff sign in with named email/password accounts on the Auth emulator. Do not provide public sign-up.
+- Use Vite with React, TypeScript, Tailwind CSS, and React Router for the frontend. The Vite build writes to `web/` for local Hosting.
+- Staff sign in with named email/password accounts on the Firebase Auth emulator. Do not provide public sign-up; create test accounts in the local Auth Emulator UI.
 - Use standard PostgreSQL features so the database provider can be changed after go-live.
 - Run the Firebase CLI as `npx firebase-tools` on this machine because the global command is not on PATH.
 - Keep the owner/migration database login for migrations only. The running application uses a separate least-privilege database login.
-- Use one business and one outlet for the pilot, while retaining both `business_id` and `outlet_id` in every application table.
+- Use one business and one outlet for the pilot, retaining both `business_id` and `outlet_id` in every application table.
 - Pilot roles are Business owner, Outlet manager, Cashier, and Kitchen staff. Platform operator access is deferred.
+- Prices, totals, and payment status remain server-authoritative; money is stored as integer paise.
 - Call local tooling and environment setup the **Setup phase**. It is separate from roadmap Phase 0, which means business readiness.
 
 ## Neon integration-test database setup
@@ -49,3 +50,13 @@ Remaining proposed canonical routes, awaiting owner approval:
 - `POST /outlets/{outletId}/menu/items` and `PATCH /outlets/{outletId}/menu/items/{itemId}` (replace `/admin/menu/items...`).
 
 All paths are under `/api/v1`. Do not implement the proposed route changes until approved. The full route list and conflict mapping are in `docs/03_SCOPE_AND_ROADMAP.md` and `docs/17_DECISION_REGISTER.md`.
+
+## Existing implementation notes from the remote baseline
+
+These notes describe code already present in the remote baseline; they do not expand the owner-approved delivery scope above.
+
+- The local Functions API verifies Firebase Auth emulator tokens and reads staff membership from PostgreSQL.
+- The first additive migration creates identity, membership, business/outlet foundation, and append-only audit tables. Operational café tables and features are not included in that migration.
+- Existing membership constraints include Platform operator as a global role, Business owner as business-scoped, and Outlet manager, Cashier, and Kitchen staff as outlet-scoped. Platform operator is deferred for this pilot; do not expose or extend that role as part of this phase.
+- Staff profile lookups and demo owner membership provisioning create append-only audit events. The local Auth Emulator UI is the only source for demo test accounts.
+- The remote baseline includes menu, table, quote, order, tender, KDS, report, audit, POS, and public QR demo UI. These existing screens do not change the phased scope or mean the Tier 1 workflows are delivered. Dynamic pricing, live gateway payments, final tax invoicing, offline sync, and live Firebase remain disabled until their documented approval gates are complete.
