@@ -51,6 +51,16 @@ Remaining proposed canonical routes, awaiting owner approval:
 
 All paths are under `/api/v1`. Do not implement the proposed route changes until approved. The full route list and conflict mapping are in `docs/03_SCOPE_AND_ROADMAP.md` and `docs/17_DECISION_REGISTER.md`.
 
+## H1 pilot authorization decisions
+
+- Pilot roles are Business owner, Outlet manager, Cashier, and Kitchen staff. Platform operator remains deferred and is not accepted as a pilot role.
+- Staff endpoints use a central permission map and deny by default. `/me` is available to all four roles; menu reads and staff quotes are available to owner, manager, and cashier; menu writes and table reads/status changes are owner/manager only; order reads, order creation, and tender recording are owner/manager/cashier; KDS reads and transitions are owner/manager/kitchen staff; report summaries and audit-log reads are owner/manager only.
+- Audit events are not available to cashiers or kitchen staff. Cashiers do not receive KDS reads.
+- A user with more than one active membership receives an explicit 403 instead of an arbitrary membership selection. The frontend displays only the single membership and permission list returned by the server.
+- Staff screens are guarded in the frontend for usability; server-side authorization remains authoritative.
+- Public menu, public quote, and QR routes default off. They require `PUBLIC_QR_ROUTES_ENABLED=true` on Functions and `VITE_PUBLIC_QR_ROUTES_ENABLED=true` in the frontend; do not enable them until QR token validation is implemented and approved.
+- H1 authorization tests use in-memory/pure policy checks and do not connect to Neon or change schema.
+
 ## Existing implementation notes from the remote baseline
 
 These notes describe code already present in the remote baseline; they do not expand the owner-approved delivery scope above.

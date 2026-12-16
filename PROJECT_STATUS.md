@@ -19,17 +19,22 @@
 - Added a migrated operational foundation for menu categories/items, tables, quotes, orders, payment allocations, and kitchen tickets.
 - Added server-authoritative Functions endpoints for menu, quotes, orders, tenders, tables, KDS transitions, reports, and audit history.
 - Rebuilt the staff workspace and login with a responsive Liquid Glass / glassmorphism visual system.
-- Added a demo-only public QR menu page and five-minute server quote endpoint.
+- Added the demo-only public QR menu page and five-minute server quote endpoint; both remain disabled by default until token validation is implemented.
+- Hardened every staff API route with one deny-by-default permission map for the four pilot roles; Platform operator remains deferred.
+- Rejected multiple active memberships and made the frontend display only the membership and permissions returned by the server.
+- Added frontend route guards with an access-denied screen, and disabled public menu/quote/QR routes by default pending QR-token validation.
+- Added database-free authorization tests for every staff endpoint/role pair, membership ambiguity, cross-business/outlet scope, public-route defaults, and frontend route permissions.
 
 ## Not included
 
 - Live dynamic pricing activation, production Razorpay payments, final CA-approved tax invoicing, and pilot hardware integration.
 - Production Firebase, deployment, billing, or Firebase login.
+- Public QR ordering and public quote routes remain disabled until a later task validates QR tokens.
 
 ## Next
 
 - Confirm the global Platform operator scope before expanding role administration.
 - Complete end-to-end browser test timing for cold-start Functions requests.
-- Continue pricing worker, loyalty ledger, offline sync, and security test implementation.
+- Continue pricing worker, loyalty ledger, and offline sync implementation.
 - Complete the Neon backup/restore drill and document RPO/RTO (requires Neon console/provider settings).
 - Use a matching Node 22 runtime for local Functions emulation before deployment; the host currently runs Node 24 and the emulator emits a compatibility warning.
