@@ -49,15 +49,26 @@ const staffNavigation: Record<StaffRole, StaffNavigationItem[]> = {
   ],
   'Outlet manager': [
     { label: 'Outlet overview', path: '/' },
+    { label: 'POS', path: '/pos' },
+    { label: 'Orders', path: '/orders' },
+    { label: 'Kitchen display', path: '/kds' },
+    { label: 'Menu', path: '/menu' },
+    { label: 'Pricing', path: '/pricing' },
+    { label: 'Tables & QR', path: '/tables' },
+    { label: 'Payments', path: '/payments' },
+    { label: 'Reports', path: '/reports' },
     { label: 'Outlet access', path: '/outlet-access' },
   ],
   Cashier: [
     { label: 'Staff overview', path: '/' },
+    { label: 'POS', path: '/pos' },
+    { label: 'Orders', path: '/orders' },
+    { label: 'Tables', path: '/tables' },
+    { label: 'Cash payments', path: '/payments' },
     { label: 'My permissions', path: '/my-permissions' },
   ],
   'Kitchen staff': [
-    { label: 'Staff overview', path: '/' },
-    { label: 'Station access', path: '/station-access' },
+    { label: 'Kitchen display', path: '/kds' },
   ],
 }
 

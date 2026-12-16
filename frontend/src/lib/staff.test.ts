@@ -10,10 +10,9 @@ describe('staff access data', () => {
       'Cashier',
       'Kitchen staff',
     ])
-    expect(getStaffNavigation('Cashier')).toEqual([
-      { label: 'Staff overview', path: '/' },
-      { label: 'My permissions', path: '/my-permissions' },
-    ])
+    expect(getStaffNavigation('Cashier').map((item) => item.path)).toContain('/pos')
+    expect(getStaffNavigation('Cashier').map((item) => item.path)).toContain('/payments')
+    expect(getStaffNavigation('Cashier').map((item) => item.path)).not.toContain('/reports')
     expect(getStaffNavigation('Kitchen staff')).not.toEqual(getStaffNavigation('Cashier'))
     expect(getStaffNavigation('Business owner')).toContainEqual({
       label: 'Staff access',
@@ -34,14 +33,14 @@ describe('staff access data', () => {
     for (const role of STAFF_ROLES) {
       const navigation = getStaffNavigation(role)
       expect(navigation.length).toBeGreaterThan(0)
-      expect(navigation[0].path).toBe('/')
+      expect(navigation[0].path).toBe(role === 'Kitchen staff' ? '/kds' : '/')
     }
 
     expect(getStaffNavigation('Platform operator')[1]).toEqual({
       label: 'Business access',
       path: '/business-access',
     })
-    expect(getStaffNavigation('Outlet manager')[1]).toEqual({
+    expect(getStaffNavigation('Outlet manager').at(-1)).toEqual({
       label: 'Outlet access',
       path: '/outlet-access',
     })

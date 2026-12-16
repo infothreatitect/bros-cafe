@@ -16,7 +16,11 @@
 ## Phase 1 implementation notes
 
 - The local Functions API verifies Firebase Auth emulator tokens and reads staff membership from PostgreSQL.
-- The first additive migration creates only identity, membership, business/outlet foundation, and append-only audit tables. Operational café tables and features are not included yet.
+- Migration `001_staff_foundation.sql` creates identity, membership, business/outlet foundation, and append-only audit tables. Migration `002_operational_foundation.sql` adds the local-demo menu, tables, quotes, orders, tenders, and KDS schema; `003_qr_token_scoping.sql` enforces that QR tokens belong to their table's outlet.
 - The initial membership constraints treat Platform operator as a global role, Business owner as business-scoped, and Outlet manager, Cashier, and Kitchen staff as outlet-scoped. Confirm this scope before expanding role administration.
 - Staff profile lookups and demo owner membership provisioning create append-only audit events. The local Auth Emulator UI is the only source for demo test accounts.
 - The Phase 1 operational demo includes menu, table, quote, order, tender, KDS, report, audit, POS, and public QR UI. Dynamic pricing, live gateway payments, final tax invoicing, offline sync, and live Firebase remain disabled until their documented approval gates are complete.
+- Staff API requests are scoped to a verified active membership and role. Public QR routes require a high-entropy active table token; only its SHA-256 hash is stored, and issuing a replacement revokes the previous token.
+- Public QR ordering and five-minute quotes are demo-only. QR orders create a kitchen ticket and remain unpaid for counter collection; no gateway payment is claimed or implemented.
+- Automatic pricing is held disabled. The pricing screen is informational and does not simulate a persisted pause state.
+- The API and Firebase configuration remain emulator-only (`demo-bros-cafe`). Do not deploy or connect a real Firebase project from this setup.

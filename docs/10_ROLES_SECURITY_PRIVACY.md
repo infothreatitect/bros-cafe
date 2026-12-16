@@ -105,3 +105,16 @@ Each scenario needs a mitigation and a regression test.
 - Loyalty enrollment and marketing consent are separate; guest ordering remains available. Record consent purpose/version/time and handle withdrawal.
 - Implement customer data access/deletion workflow subject to tax/accounting retention. Do not delete immutable financial records required for audit; de-identify customer profile data when lawfully appropriate.
 - Support/operator access must be time-bounded, reason-coded, scoped and audited. Before pilot assign a daily reconciliation owner, incident escalation contact and backup/restore drill owner.
+
+## 9. Current local-demo authorization boundary
+
+The emulator-only API currently enforces these minimum role gates on the server:
+
+- Business owners and Outlet managers can update the menu and issue/revoke table QR links.
+- Business owners, Outlet managers and Cashiers can quote and create counter orders, list outlet orders, and record cash tenders. Card, UPI and external tender methods are disabled until provider/terminal verification exists.
+- Cashiers receive order lists without payment status or total fields.
+- Business owners and Outlet managers can view reports; only Business owners can view the audit list.
+- Business owners, Outlet managers, Cashiers and Kitchen staff can view KDS tickets. Only Business owners, Outlet managers and Kitchen staff can transition them; transitions must follow the configured state sequence.
+- Guest QR menu, quote and order requests require an active, unguessable table token. The API stores only the token hash and binds quotes/orders to the token's table and outlet.
+
+These are a local-demo baseline, not a complete permissions engine. Platform-operator support access, granular permission grants, staff invitation, refund/void policy, production rate limiting, and comprehensive role/tenant integration tests are still pending. Do not treat the demo tender endpoint as a gateway or production payment flow.
