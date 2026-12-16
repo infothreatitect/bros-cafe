@@ -23,6 +23,9 @@
 - Hardened every staff API route with one deny-by-default permission map for the four pilot roles; Platform operator remains deferred.
 - Rejected multiple active memberships and made the frontend display only the membership and permissions returned by the server.
 - Added frontend route guards with an access-denied screen, and disabled public menu/quote/QR routes by default pending QR-token validation.
+- Updated the H1 role map: cashiers can list/change table status and receive a read-only, limited kitchen view; QR issue/revoke permissions are mapped only for owner/manager and remain off. Audit-log access stays owner/manager only.
+- Added a cashier cash-collection screen gated by `payments.tender.record`; it shows per-order amount due only, with no report aggregates.
+- Added `migrations/003_qr_token_scoping.sql` from the laptop reference branch. This task did not run migrations or connect to Neon; the owner reports 003 was already applied to the development database, but this was not independently checked.
 - Added database-free authorization tests for every staff endpoint/role pair, membership ambiguity, cross-business/outlet scope, public-route defaults, and frontend route permissions.
 - Expanded authorization test output with named endpoint/role cases and an in-memory resource fixture that excludes another outlet and business.
 
@@ -31,6 +34,7 @@
 - Live dynamic pricing activation, production Razorpay payments, final CA-approved tax invoicing, and pilot hardware integration.
 - Production Firebase, deployment, billing, or Firebase login.
 - Public QR ordering and public quote routes remain disabled until a later task validates QR tokens.
+- QR issue/revoke endpoint handlers, QR management screens, and the laptop guest QR endpoints/page were not ported.
 
 ## Next
 

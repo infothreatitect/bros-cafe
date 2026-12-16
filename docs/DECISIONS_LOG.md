@@ -54,12 +54,23 @@ All paths are under `/api/v1`. Do not implement the proposed route changes until
 ## H1 pilot authorization decisions
 
 - Pilot roles are Business owner, Outlet manager, Cashier, and Kitchen staff. Platform operator remains deferred and is not accepted as a pilot role.
-- Staff endpoints use a central permission map and deny by default. `/me` is available to all four roles; menu reads and staff quotes are available to owner, manager, and cashier; menu writes and table reads/status changes are owner/manager only; order reads, order creation, and tender recording are owner/manager/cashier; KDS reads and transitions are owner/manager/kitchen staff; report summaries and audit-log reads are owner/manager only.
-- Audit events are not available to cashiers or kitchen staff. Cashiers do not receive KDS reads.
+- Staff endpoints use a central permission map and deny by default. `/me` is available to all four roles; menu reads, staff quotes, order reads/creation, and tender recording are available to owner, manager, and cashier; menu writes are owner/manager only.
+- Table listing and status changes are available to owner, manager, and cashier. QR create/revoke permissions are mapped only for owner and manager; those staff routes and management screens remain off.
+- Kitchen ticket reads are available to owner, manager, kitchen staff, and cashier. A cashier receives only order number, table label, ticket status, and item names/quantities, with no notes, customer details, or transition controls. Kitchen transitions remain owner/manager/kitchen staff only.
+- Report summaries and audit-log reads remain owner/manager only. Cashier cash collection uses `payments.tender.record` and has no report aggregates.
 - A user with more than one active membership receives an explicit 403 instead of an arbitrary membership selection. The frontend displays only the single membership and permission list returned by the server.
 - Staff screens are guarded in the frontend for usability; server-side authorization remains authoritative.
-- Public menu, public quote, and QR routes default off. They require `PUBLIC_QR_ROUTES_ENABLED=true` on Functions and `VITE_PUBLIC_QR_ROUTES_ENABLED=true` in the frontend; do not enable them until QR token validation is implemented and approved.
+- Public menu, public quote, and QR routes remain off by default. The current public route gates require explicit `PUBLIC_QR_ROUTES_ENABLED=true` on Functions and `VITE_PUBLIC_QR_ROUTES_ENABLED=true` in the frontend; do not enable them until QR token validation is implemented and approved.
 - H1 authorization tests use in-memory/pure policy checks and do not connect to Neon or change schema.
+
+## Migration 003 and I1 decisions
+
+- `migrations/003_qr_token_scoping.sql` was copied exactly from the laptop reference branch. This task did not run migrations or connect to Neon. The owner reports migration 003 was already applied to the development database; that was not independently verified here.
+- `scripts/migrate.mjs` checks `schema_migrations.filename` for each migration filename and skips that file if it is already recorded. Therefore it will skip `003_qr_token_scoping.sql` on the development database if that exact filename is recorded there.
+- Cashiers may list tables and change table status. Cashier kitchen access is read-only and limited to the approved fields above.
+- Only Business owner and Outlet manager have QR create/revoke permissions. Those endpoint handlers and management screens are not included in this integration.
+- Audit-log access remains limited to Business owner and Outlet manager. More than one active membership continues to be rejected.
+- Public QR routes remain disabled by default.
 
 ## Existing implementation notes from the remote baseline
 

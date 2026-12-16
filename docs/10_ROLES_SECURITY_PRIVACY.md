@@ -2,20 +2,26 @@
 
 ## 1. Role/permission baseline
 
-| Capability | Platform operator | Business owner | Outlet manager | Cashier | Kitchen staff | Guest/customer |
-|---|---:|---:|---:|---:|---:|---:|
-| Manage tenant/outlets | support-only, audited | Yes | Limited | No | No | No |
-| Manage users/roles | No routine access | Yes | Limited invitations if enabled | No | No | No |
-| Edit menu/base price | No routine access | Yes | Yes, if granted | No | No | No |
-| Configure pricing rules | No | Yes | Limited if granted | No | No | No |
-| Create manual override | No | Yes | Yes within bounds | No | No | No |
-| Pause dynamic engine | Support escalation only | Yes | Yes | No | No | No |
-| Create/charge orders | No | Yes | Yes | Yes | No | QR order only |
-| View payment/reconciliation | No routine access | Yes | Limited | Tender entries only | No | Own permitted status only |
-| Refund/void | No routine access | Yes | Limited by policy | Limited voids if granted | No | Request support only |
-| View/change KDS tickets | No | Yes | Yes | Limited view | Own station actions | Own order status only |
-| View customer profile | No | Yes | Need-to-know | Minimum necessary | No | Own profile |
-| View audit events | Support-only with reason | Yes | Outlet-scoped | Own action history where useful | No | No |
+The table below is the H1 pilot permission map in `functions/src/authorization.ts`. Platform operator and guest/customer access are not staff roles in this table.
+
+| Capability / permission | Business owner | Outlet manager | Cashier | Kitchen staff |
+|---|---|---|---|---|
+| Staff profile (`profile.read`) | Yes | Yes | Yes | Yes |
+| Menu read, staff quotes, order read/create (`menu.read`, `quotes.create`, `orders.read`, `orders.create`) | Yes | Yes | Yes | No |
+| Menu write (`menu.write`) | Yes | Yes | No | No |
+| List tables and change table status (`tables.read`, `tables.update`) | Yes | Yes | Yes | No |
+| Record tenders and open cash collection (`payments.tender.record`) | Yes | Yes | Yes | No |
+| Read kitchen tickets (`kds.read`) | Full staff view | Full staff view | Limited, read-only view | Full station view |
+| Change kitchen ticket status (`kds.transition`) | Yes | Yes | No | Yes |
+| Financial reports (`reports.financial.read`) | Yes | Yes | No | No |
+| Audit log (`audit.read`) | Yes | Yes | No | No |
+| Create/revoke QR codes (`qr.create`, `qr.revoke`) | Permission mapped; route off | Permission mapped; route off | No | No |
+| Pricing read (`pricing.read`) | Yes | No | No | No |
+| Manage users and business settings (`users.manage`, `business.settings.read`) | Yes | No | No | No |
+| Outlet management (`outlet.manage`) | Yes | Yes | No | No |
+| Station access (`station.read`) | No | No | No | Yes |
+
+The cashier kitchen response and screen contain only the order number, table label, ticket status, and item names and quantities. It does not include notes, customer details, or transition controls. Cash collection shows outstanding orders and their amount due, without report aggregates. QR issue/revoke paths exist in the permission map only; their handlers and management screens are not enabled. Public QR routes remain disabled unless explicitly enabled by configuration.
 
 Permission names should be granular, e.g. `menu.write`, `pricing.override`, `pricing.pause`, `orders.void`, `payments.refund`, `customers.read`, `reports.financial.read`.
 
