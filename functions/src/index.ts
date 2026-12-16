@@ -469,7 +469,7 @@ async function handleOrders(req: Request, res: Response, requestId: string) {
   if (!context) return
   const result = await getDatabasePool().query(
     `SELECT id, business_id, outlet_id, order_number, channel, order_status, payment_status, kitchen_status,
-            total_minor, table_id, note, created_at
+            total_minor, created_at
      FROM orders
      WHERE business_id = $1 AND outlet_id = $2
      ORDER BY created_at DESC LIMIT 100`,
