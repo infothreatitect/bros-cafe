@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -7,7 +7,15 @@ import {
 } from 'firebase/auth'
 import { NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
 import { auth } from './lib/firebase'
-import { getStaffNavigation, isStaffProfile, type StaffProfile } from './lib/staff'
+import {
+  getStaffNavigation,
+  hasStaffRoutePermission,
+  isPublicQrRoutesEnabled,
+  isStaffProfile,
+  type StaffProfile,
+} from './lib/staff'
+
+const publicQrRoutesEnabled = isPublicQrRoutesEnabled(import.meta.env.VITE_PUBLIC_QR_ROUTES_ENABLED)
 
 type MenuItem = {
   id: string
@@ -343,22 +351,31 @@ function OrdersPage({ user }: { user: User }) {
 function KDSPage({ user }: { user: User }) {
   const [tickets, setTickets] = useState<TicketRow[]>([])
   const [message, setMessage] = useState('')
-  async function load() {
+  const load = useCallback(() => apiFetch<{ tickets: TicketRow[] }>('/api/kds/tickets', user), [user])
+  const refresh = useCallback(async () => {
     try {
-      const data = await apiFetch<{ tickets: TicketRow[] }>('/api/kds/tickets', user)
+      const data = await load()
       setTickets(data.tickets)
     } catch {
       setMessage('Could not load kitchen tickets.')
     }
-  }
-  useEffect(() => { void load() }, [user])
+  }, [load])
+  useEffect(() => {
+    let active = true
+    void load().then((data) => {
+      if (active) setTickets(data.tickets)
+    }).catch(() => {
+      if (active) setMessage('Could not load kitchen tickets.')
+    })
+    return () => { active = false }
+  }, [load])
   async function transition(ticketId: string, status: string) {
     await apiFetch(`/api/kds/tickets/${ticketId}/transitions`, user, { method: 'POST', body: JSON.stringify({ status }) }).catch(() => setMessage('Could not update ticket'))
-    await load()
+    await refresh()
   }
   return (
     <section>
-      <PageHeader eyebrow="MAIN STATION" title="Kitchen display" action={<button className="quiet-button" onClick={() => void load()}>Refresh</button>} />
+      <PageHeader eyebrow="MAIN STATION" title="Kitchen display" action={<button className="quiet-button" onClick={() => void refresh()}>Refresh</button>} />
       {message && <p className="notice glass-panel">{message}</p>}
       <div className="kds-grid">
         {tickets.map((ticket) => (
@@ -382,18 +399,27 @@ function KDSPage({ user }: { user: User }) {
 function MenuPage({ user }: { user: User }) {
   const [categories, setCategories] = useState<MenuCategory[]>([])
   const [message, setMessage] = useState('')
-  async function load() {
-    await apiFetch<{ categories: MenuCategory[] }>('/api/menu', user).then((data) => setCategories(data.categories)).catch(() => setMessage('Could not load menu'))
-  }
-  useEffect(() => { void load() }, [user])
+  const load = useCallback(() => apiFetch<{ categories: MenuCategory[] }>('/api/menu', user), [user])
+  const refresh = useCallback(async () => {
+    await load().then((data) => setCategories(data.categories)).catch(() => setMessage('Could not load menu'))
+  }, [load])
+  useEffect(() => {
+    let active = true
+    void load().then((data) => {
+      if (active) setCategories(data.categories)
+    }).catch(() => {
+      if (active) setMessage('Could not load menu')
+    })
+    return () => { active = false }
+  }, [load])
   async function toggleItem(item: MenuItem) {
     const status = item.status === 'AVAILABLE' ? 'SOLD_OUT' : 'AVAILABLE'
     await apiFetch(`/api/menu/items/${item.id}`, user, { method: 'PATCH', body: JSON.stringify({ status }) }).catch(() => setMessage('Could not update item'))
-    await load()
+    await refresh()
   }
   return (
     <section>
-      <PageHeader eyebrow="MENU MANAGEMENT" title="Menu" action={<button className="primary-button liquid-button" onClick={() => void load()}>Refresh</button>} />
+      <PageHeader eyebrow="MENU MANAGEMENT" title="Menu" action={<button className="primary-button liquid-button" onClick={() => void refresh()}>Refresh</button>} />
       {message && <p className="notice glass-panel">{message}</p>}
       <div className="menu-management">
         {categories.map((category) => (
@@ -416,18 +442,31 @@ function MenuPage({ user }: { user: User }) {
 function TablesPage({ user }: { user: User }) {
   const [tables, setTables] = useState<TableRow[]>([])
   const [message, setMessage] = useState('')
-  async function load() {
-    await apiFetch<{ tables: TableRow[] }>('/api/tables', user).then((data) => setTables(data.tables)).catch(() => setMessage('Could not load tables'))
-  }
-  useEffect(() => { void load() }, [user])
+  const load = useCallback(() => apiFetch<{ tables: TableRow[] }>('/api/tables', user), [user])
+  const refresh = useCallback(async () => {
+    await load().then((data) => setTables(data.tables)).catch(() => setMessage('Could not load tables'))
+  }, [load])
+  useEffect(() => {
+    let active = true
+    void load().then((data) => {
+      if (active) setTables(data.tables)
+    }).catch(() => {
+      if (active) setMessage('Could not load tables')
+    })
+    return () => { active = false }
+  }, [load])
   async function updateTable(table: TableRow) {
     const status = table.status === 'AVAILABLE' ? 'OCCUPIED' : 'AVAILABLE'
     await apiFetch(`/api/tables/${table.id}`, user, { method: 'PATCH', body: JSON.stringify({ status }) }).catch(() => setMessage('Could not update table'))
-    await load()
+    await refresh()
   }
   return (
     <section>
-      <PageHeader eyebrow="TABLES & QR" title="Dining area" action={<a className="primary-button liquid-button" href="/qr/demo" target="_blank" rel="noreferrer">Open demo QR menu</a>} />
+      <PageHeader
+        eyebrow="TABLES & QR"
+        title="Dining area"
+        action={publicQrRoutesEnabled && <a className="primary-button liquid-button" href="/qr/demo" target="_blank" rel="noreferrer">Open demo QR menu</a>}
+      />
       {message && <p className="notice glass-panel">{message}</p>}
       <div className="table-grid">
         {tables.map((table) => (
@@ -451,7 +490,7 @@ function OrdersAndPaymentsPage({ user, payments }: { user: User; payments: boole
       <div className="metric-grid">
         <MetricCard label="Settled" value={String(orders.filter((order) => order.payment_status === 'SETTLED').length)} detail="Completed sales" tone="cyan" />
         <MetricCard label="Unpaid" value={String(orders.filter((order) => order.payment_status === 'UNPAID').length)} detail="Counter follow-up" tone="amber" />
-        <MetricCard label="Refunded" value={String(orders.filter((order) => order.payment_status === 'REFUND_PENDING' || order.payment_status === 'REFUND_PENDING').length)} detail="Exception queue" />
+        <MetricCard label="Refunded" value={String(orders.filter((order) => order.payment_status === 'REFUNDED').length)} detail="Exception queue" />
       </div>
       <article className="panel glass-panel table-panel">
         {orders.map((order) => (
@@ -527,6 +566,31 @@ function PlaceholderPage({ title, eyebrow, description }: { title: string; eyebr
   )
 }
 
+function AccessDeniedPage() {
+  return (
+    <section className="message-card glass-panel" role="alert">
+      <p className="eyebrow">STAFF ACCESS</p>
+      <h1>Access denied</h1>
+      <p className="muted">Your role does not have permission to open this screen.</p>
+    </section>
+  )
+}
+
+function NotFoundPage() {
+  return (
+    <main className="message-page">
+      <section className="message-card glass-panel">
+        <p className="eyebrow">NOT FOUND</p>
+        <h1>This page is unavailable</h1>
+      </section>
+    </main>
+  )
+}
+
+function StaffRoute({ path, profile, children }: { path: string; profile: StaffProfile; children: ReactNode }) {
+  return hasStaffRoutePermission(path, profile.permissions) ? <>{children}</> : <AccessDeniedPage />
+}
+
 function PublicQRPage() {
   const [categories, setCategories] = useState<MenuCategory[]>([])
   const [cart, setCart] = useState<CartLine[]>([])
@@ -580,9 +644,8 @@ function PublicQRPage() {
 
 function StaffApplication({ user, profile }: { user: User; profile: StaffProfile }) {
   const navigate = useNavigate()
-  const [membershipId, setMembershipId] = useState('')
-  const membership = profile.memberships.find((item) => item.id === membershipId) ?? profile.memberships[0]
-  const navigation = getStaffNavigation(membership.role)
+  const membership = profile.memberships[0]
+  const navigation = getStaffNavigation(profile.permissions)
 
   async function handleSignOut() {
     await signOut(auth)
@@ -596,11 +659,6 @@ function StaffApplication({ user, profile }: { user: User; profile: StaffProfile
           <span className="brand-mark liquid-mark">B</span>
           <div><strong>The Food Exchange</strong><span>by Bros</span></div>
         </div>
-        {profile.memberships.length > 1 && (
-          <select className="membership-select" value={membership.id} onChange={(event) => setMembershipId(event.target.value)}>
-            {profile.memberships.map((item) => <option value={item.id} key={item.id}>{item.role}</option>)}
-          </select>
-        )}
         <div className="role-block"><span className="eyebrow">SIGNED IN AS</span><strong>{membership.role}</strong></div>
         <nav className="staff-nav" aria-label="Staff navigation">
           {navigation.map((item) => (
@@ -617,23 +675,23 @@ function StaffApplication({ user, profile }: { user: User; profile: StaffProfile
       </aside>
       <main className="workspace">
         <Routes>
-          <Route path="/" element={<OverviewPage user={user} />} />
-          <Route path="/pos" element={<POSPage user={user} />} />
-          <Route path="/orders" element={<OrdersPage user={user} />} />
-          <Route path="/kds" element={<KDSPage user={user} />} />
-          <Route path="/menu" element={<MenuPage user={user} />} />
-          <Route path="/pricing" element={<PricingPage />} />
-          <Route path="/tables" element={<TablesPage user={user} />} />
-          <Route path="/payments" element={<OrdersAndPaymentsPage user={user} payments />} />
-          <Route path="/reports" element={<ReportsPage user={user} />} />
-          <Route path="/audit" element={<AuditPage user={user} />} />
-          <Route path="/staff-access" element={<PlaceholderPage eyebrow="STAFF ACCESS" title="Staff access" description="Manage named staff and role assignments. Server authorization is active; invitation management is a later foundation step." />} />
-          <Route path="/business-settings" element={<PlaceholderPage eyebrow="BUSINESS SETTINGS" title="Business settings" description="Configure outlet details, tax approval, payment provider, hardware and retention settings in later compliance phases." />} />
-          <Route path="/business-access" element={<PlaceholderPage eyebrow="PLATFORM" title="Business access" description="Platform tenant management is not enabled in the local demo." />} />
-          <Route path="/outlet-access" element={<PlaceholderPage eyebrow="OUTLET ACCESS" title="Outlet access" description="Outlet-scoped staff administration is pending." />} />
-          <Route path="/my-permissions" element={<PlaceholderPage eyebrow="PERMISSIONS" title="My permissions" description="This account receives permissions from server-side memberships." />} />
-          <Route path="/station-access" element={<PlaceholderPage eyebrow="KITCHEN" title="Station access" description="Kitchen staff can use the KDS when assigned to the main station." />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
+          <Route path="/" element={<StaffRoute path="/" profile={profile}><OverviewPage user={user} /></StaffRoute>} />
+          <Route path="/pos" element={<StaffRoute path="/pos" profile={profile}><POSPage user={user} /></StaffRoute>} />
+          <Route path="/orders" element={<StaffRoute path="/orders" profile={profile}><OrdersPage user={user} /></StaffRoute>} />
+          <Route path="/kds" element={<StaffRoute path="/kds" profile={profile}><KDSPage user={user} /></StaffRoute>} />
+          <Route path="/menu" element={<StaffRoute path="/menu" profile={profile}><MenuPage user={user} /></StaffRoute>} />
+          <Route path="/pricing" element={<StaffRoute path="/pricing" profile={profile}><PricingPage /></StaffRoute>} />
+          <Route path="/tables" element={<StaffRoute path="/tables" profile={profile}><TablesPage user={user} /></StaffRoute>} />
+          <Route path="/payments" element={<StaffRoute path="/payments" profile={profile}><OrdersAndPaymentsPage user={user} payments /></StaffRoute>} />
+          <Route path="/reports" element={<StaffRoute path="/reports" profile={profile}><ReportsPage user={user} /></StaffRoute>} />
+          <Route path="/audit" element={<StaffRoute path="/audit" profile={profile}><AuditPage user={user} /></StaffRoute>} />
+          <Route path="/staff-access" element={<StaffRoute path="/staff-access" profile={profile}><PlaceholderPage eyebrow="STAFF ACCESS" title="Staff access" description="Manage named staff and role assignments. Server authorization is active; invitation management is a later foundation step." /></StaffRoute>} />
+          <Route path="/business-settings" element={<StaffRoute path="/business-settings" profile={profile}><PlaceholderPage eyebrow="BUSINESS SETTINGS" title="Business settings" description="Configure outlet details, tax approval, payment provider, hardware and retention settings in later compliance phases." /></StaffRoute>} />
+          <Route path="/business-access" element={<StaffRoute path="/business-access" profile={profile}><PlaceholderPage eyebrow="PLATFORM" title="Business access" description="Platform tenant management is not enabled in the local demo." /></StaffRoute>} />
+          <Route path="/outlet-access" element={<StaffRoute path="/outlet-access" profile={profile}><PlaceholderPage eyebrow="OUTLET ACCESS" title="Outlet access" description="Outlet-scoped staff administration is pending." /></StaffRoute>} />
+          <Route path="/my-permissions" element={<StaffRoute path="/my-permissions" profile={profile}><PlaceholderPage eyebrow="PERMISSIONS" title="My permissions" description="This account receives permissions from server-side memberships." /></StaffRoute>} />
+          <Route path="/station-access" element={<StaffRoute path="/station-access" profile={profile}><PlaceholderPage eyebrow="KITCHEN" title="Station access" description="Kitchen staff can use the KDS when assigned to the main station." /></StaffRoute>} />
+          <Route path="*" element={<NotFoundPage />} />
         </Routes>
       </main>
     </div>
@@ -645,6 +703,7 @@ export default function App() {
   const [authReady, setAuthReady] = useState(false)
   const [profile, setProfile] = useState<StaffProfile | null>(null)
   const [profileState, setProfileState] = useState<'loading' | 'ready' | 'error'>('loading')
+  const [profileError, setProfileError] = useState('')
   const requestVersion = useRef(0)
 
   useEffect(() => {
@@ -653,25 +712,34 @@ export default function App() {
       setAuthReady(true)
       if (!nextUser) {
         setProfile(null)
+        setProfileError('')
         setProfileState('loading')
         return
       }
       setProfileState('loading')
+      setProfileError('')
       const version = ++requestVersion.current
       void nextUser.getIdToken().then((token) => fetch('/api/me', { headers: { Authorization: `Bearer ${token}` } }))
-        .then((response) => response.ok ? response.json() : Promise.reject())
+        .then(async (response) => {
+          if (response.ok) return response.json()
+          const data = await response.json() as { error?: { message?: unknown } }
+          const message = data.error?.message
+          throw new Error(typeof message === 'string' ? message : 'The server could not verify staff access.')
+        })
         .then((data: unknown) => {
           if (version === requestVersion.current && isStaffProfile(data)) {
             setProfile(data)
             setProfileState('ready')
           } else if (version === requestVersion.current) {
             setProfile(null)
+            setProfileError('The server returned an invalid staff profile.')
             setProfileState('error')
           }
         })
-        .catch(() => {
+        .catch((error: unknown) => {
           if (version === requestVersion.current) {
             setProfile(null)
+            setProfileError(error instanceof Error ? error.message : 'The server could not verify staff access.')
             setProfileState('error')
           }
         })
@@ -686,7 +754,7 @@ export default function App() {
 
   return (
     <Routes>
-      <Route path="/qr/:token" element={<PublicQRPage />} />
+      <Route path="/qr/:token" element={publicQrRoutesEnabled ? <PublicQRPage /> : <NotFoundPage />} />
       <Route path="/login" element={profileState === 'ready' ? <Navigate to="/" replace /> : <LoginPage />} />
       <Route
         path="/*"
@@ -696,7 +764,7 @@ export default function App() {
             : user && profileState === 'loading'
               ? <main className="message-page"><p>Checking your staff access…</p></main>
               : user
-                ? <main className="message-page"><section className="message-card glass-panel"><p className="eyebrow">STAFF ACCESS</p><h1>Sign-in session needs a refresh</h1><p className="muted">The emulator may have restarted or this account may not have a staff membership.</p><button className="primary-button" type="button" onClick={() => void clearSession()}>Sign out and try again</button></section></main>
+                ? <main className="message-page"><section className="message-card glass-panel"><p className="eyebrow">STAFF ACCESS</p><h1>Sign-in session needs attention</h1><p className="muted">{profileError || 'The emulator may have restarted or this account may not have a staff membership.'}</p><button className="primary-button" type="button" onClick={() => void clearSession()}>Sign out and try again</button></section></main>
                 : <Navigate to="/login" replace />
         }
       />

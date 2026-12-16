@@ -1,5 +1,4 @@
 export const STAFF_ROLES = [
-  'Platform operator',
   'Business owner',
   'Outlet manager',
   'Cashier',
@@ -20,49 +19,44 @@ export interface StaffProfile {
     email: string
   }
   memberships: StaffMembership[]
+  permissions: string[]
 }
 
 export interface StaffNavigationItem {
   label: string
   path: string
+  permission: string
 }
 
-const staffNavigation: Record<StaffRole, StaffNavigationItem[]> = {
-  'Platform operator': [
-    { label: 'Platform overview', path: '/' },
-    { label: 'Business access', path: '/business-access' },
-    { label: 'Audit log', path: '/audit' },
-  ],
-  'Business owner': [
-    { label: 'Overview', path: '/' },
-    { label: 'POS', path: '/pos' },
-    { label: 'Orders', path: '/orders' },
-    { label: 'Kitchen display', path: '/kds' },
-    { label: 'Menu', path: '/menu' },
-    { label: 'Pricing', path: '/pricing' },
-    { label: 'Tables & QR', path: '/tables' },
-    { label: 'Payments', path: '/payments' },
-    { label: 'Reports', path: '/reports' },
-    { label: 'Staff access', path: '/staff-access' },
-    { label: 'Business settings', path: '/business-settings' },
-    { label: 'Audit log', path: '/audit' },
-  ],
-  'Outlet manager': [
-    { label: 'Outlet overview', path: '/' },
-    { label: 'Outlet access', path: '/outlet-access' },
-  ],
-  Cashier: [
-    { label: 'Staff overview', path: '/' },
-    { label: 'My permissions', path: '/my-permissions' },
-  ],
-  'Kitchen staff': [
-    { label: 'Staff overview', path: '/' },
-    { label: 'Station access', path: '/station-access' },
-  ],
+const staffNavigation: StaffNavigationItem[] = [
+  { label: 'Overview', path: '/', permission: 'profile.read' },
+  { label: 'POS', path: '/pos', permission: 'orders.create' },
+  { label: 'Orders', path: '/orders', permission: 'orders.read' },
+  { label: 'Kitchen display', path: '/kds', permission: 'kds.read' },
+  { label: 'Menu', path: '/menu', permission: 'menu.read' },
+  { label: 'Pricing', path: '/pricing', permission: 'pricing.read' },
+  { label: 'Tables & QR', path: '/tables', permission: 'tables.read' },
+  { label: 'Payments', path: '/payments', permission: 'reports.financial.read' },
+  { label: 'Reports', path: '/reports', permission: 'reports.financial.read' },
+  { label: 'Staff access', path: '/staff-access', permission: 'users.manage' },
+  { label: 'Business settings', path: '/business-settings', permission: 'business.settings.read' },
+  { label: 'Outlet access', path: '/outlet-access', permission: 'outlet.manage' },
+  { label: 'My permissions', path: '/my-permissions', permission: 'profile.read' },
+  { label: 'Station access', path: '/station-access', permission: 'station.read' },
+  { label: 'Audit log', path: '/audit', permission: 'audit.read' },
+]
+
+export function getStaffNavigation(permissions: readonly string[]): StaffNavigationItem[] {
+  return staffNavigation.filter((item) => permissions.includes(item.permission))
 }
 
-export function getStaffNavigation(role: StaffRole): StaffNavigationItem[] {
-  return staffNavigation[role]
+export function hasStaffRoutePermission(path: string, permissions: readonly string[]): boolean {
+  const route = staffNavigation.find((item) => item.path === path)
+  return route !== undefined && permissions.includes(route.permission)
+}
+
+export function isPublicQrRoutesEnabled(value: string | undefined): boolean {
+  return value === 'true'
 }
 
 export function isStaffProfile(value: unknown): value is StaffProfile {
@@ -71,7 +65,14 @@ export function isStaffProfile(value: unknown): value is StaffProfile {
   }
 
   const candidate = value as Record<string, unknown>
-  if (typeof candidate.user !== 'object' || candidate.user === null || !Array.isArray(candidate.memberships)) {
+  if (
+    typeof candidate.user !== 'object' ||
+    candidate.user === null ||
+    !Array.isArray(candidate.memberships) ||
+    candidate.memberships.length !== 1 ||
+    !Array.isArray(candidate.permissions) ||
+    !candidate.permissions.every((permission) => typeof permission === 'string')
+  ) {
     return false
   }
 

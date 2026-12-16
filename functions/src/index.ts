@@ -4,6 +4,14 @@ import { onRequest } from 'firebase-functions/v2/https'
 import type { Request, Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { getDatabasePool } from './database'
+import {
+  authorizeStaffEndpoint,
+  isPublicQrRoutesEnabled,
+  isWithinAccessScope,
+  resolveActiveMemberships,
+  ROLE_PERMISSIONS,
+  type PilotRole,
+} from './authorization'
 
 const projectId = process.env.GCLOUD_PROJECT ?? 'demo-bros-cafe'
 if (!projectId.startsWith('demo-') || !process.env.FIREBASE_AUTH_EMULATOR_HOST) {
@@ -14,11 +22,13 @@ initializeApp({ projectId })
 
 interface AccessContext {
   userId: string
+  membershipId: string
   uid: string
   email: string
   businessId: string
   outletId: string
-  role: string
+  outletName: string | null
+  role: PilotRole
 }
 
 function isInvalidAuthToken(error: unknown) {
@@ -39,6 +49,7 @@ async function getAccessContext(req: Request, res: Response, requestId: string):
     return null
   }
 
+  const requestPath = req.path.replace(/^\/api(?=\/|$)/, '')
   let identity
   try {
     identity = await getAuth().verifyIdToken(token)
@@ -53,38 +64,72 @@ async function getAccessContext(req: Request, res: Response, requestId: string):
 
   try {
     const result = await getDatabasePool().query(
-      `SELECT u.id AS user_id, u.email, m.role, m.business_id,
-              COALESCE(m.outlet_id, (SELECT o.id FROM outlets o
-               WHERE o.business_id = m.business_id AND o.status = 'active'
-               ORDER BY o.created_at LIMIT 1)) AS outlet_id
+      `SELECT u.id AS user_id, u.email, m.id AS membership_id, m.role, m.business_id,
+              o.id AS outlet_id, o.name AS outlet_name
        FROM users u
        JOIN memberships m ON m.user_id = u.id
+       LEFT JOIN LATERAL (
+         SELECT active_outlet.id, active_outlet.name
+         FROM outlets active_outlet
+         WHERE active_outlet.business_id = m.business_id
+           AND active_outlet.status = 'active'
+           AND (m.outlet_id IS NULL OR active_outlet.id = m.outlet_id)
+         ORDER BY active_outlet.created_at LIMIT 1
+       ) o ON true
        WHERE u.auth_provider = 'firebase'
          AND u.auth_subject = $1
          AND u.status = 'active'
          AND m.status = 'active'
-       ORDER BY m.created_at LIMIT 1`,
+       ORDER BY m.created_at`,
       [identity.uid],
     )
 
-    if (result.rowCount === 0) {
-      res.status(403).json({ error: { code: 'FORBIDDEN', request_id: requestId } })
+    const resolution = resolveActiveMemberships(result.rows.map((row) => ({
+      userId: row.user_id,
+      membershipId: row.membership_id,
+      uid: identity.uid,
+      email: row.email,
+      role: row.role,
+      businessId: row.business_id,
+      outletId: row.outlet_id,
+      outletName: row.outlet_name,
+    })))
+
+    if (!resolution.ok) {
+      const messages = {
+        FORBIDDEN: 'No active staff membership was found.',
+        MULTIPLE_ACTIVE_MEMBERSHIPS: 'More than one active staff membership exists. Ask an owner to resolve the duplicate memberships.',
+        ROLE_NOT_IN_PILOT: 'This role is not enabled for the pilot.',
+        NO_OUTLET_ACCESS: 'This account has no active outlet membership.',
+      } as const
+      res.status(403).json({
+        error: {
+          code: resolution.code,
+          message: messages[resolution.code],
+          request_id: requestId,
+        },
+      })
       return null
     }
 
-    const row = result.rows[0]
-    if (!row.outlet_id) {
-      res.status(403).json({ error: { code: 'NO_OUTLET_ACCESS', request_id: requestId } })
+    const { membership } = resolution
+    const authorization = authorizeStaffEndpoint(membership.role, req.method, requestPath)
+    if (!authorization.allowed) {
+      res.status(403).json({
+        error: { code: 'FORBIDDEN', message: 'Your role is not allowed to perform this action.', request_id: requestId },
+      })
       return null
     }
 
     return {
-      userId: row.user_id,
-      uid: identity.uid,
-      email: row.email,
-      businessId: row.business_id,
-      outletId: row.outlet_id,
-      role: row.role,
+      userId: membership.userId,
+      membershipId: membership.membershipId,
+      uid: membership.uid,
+      email: membership.email,
+      businessId: membership.businessId,
+      outletId: membership.outletId,
+      outletName: membership.outletName ?? null,
+      role: membership.role,
     }
   } catch {
     res.status(503).json({ error: { code: 'STAFF_ACCESS_UNAVAILABLE', request_id: requestId } })
@@ -110,23 +155,15 @@ async function handleMe(req: Request, res: Response, requestId: string) {
   if (!context) return
 
   await audit(context, requestId, 'auth.staff_profile.viewed', 'user', context.userId)
-  const result = await getDatabasePool().query(
-    `SELECT m.id, m.role, o.name AS outlet_name
-     FROM users u
-     JOIN memberships m ON m.user_id = u.id
-     LEFT JOIN outlets o ON o.id = m.outlet_id
-     WHERE u.id = $1 AND m.status = 'active'
-     ORDER BY m.created_at`,
-    [context.userId],
-  )
 
   res.status(200).json({
     user: { uid: context.uid, email: context.email },
-    memberships: result.rows.map((row) => ({
-      id: row.id,
-      role: row.role,
-      ...(row.outlet_name ? { outletName: row.outlet_name } : {}),
-    })),
+    memberships: [{
+      id: context.membershipId,
+      role: context.role,
+      ...(context.outletName ? { outletName: context.outletName } : {}),
+    }],
+    permissions: ROLE_PERMISSIONS[context.role],
   })
 }
 
@@ -270,10 +307,6 @@ async function handlePublicQuote(req: Request, res: Response, requestId: string)
 async function handleMenuCreate(req: Request, res: Response, requestId: string) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
-  if (!['Business owner', 'Outlet manager', 'Platform operator'].includes(context.role)) {
-    res.status(403).json({ error: { code: 'FORBIDDEN', request_id: requestId } })
-    return
-  }
   const body = req.body as { name?: string; description?: string; categoryId?: string; priceMinor?: number }
   if (!body.name || !body.categoryId || !Number.isInteger(body.priceMinor) || (body.priceMinor ?? -1) < 0) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
@@ -298,10 +331,6 @@ async function handleMenuCreate(req: Request, res: Response, requestId: string) 
 async function handleMenuUpdate(req: Request, res: Response, requestId: string, itemId: string | undefined) {
   const context = await getAccessContext(req, res, requestId)
   if (!context || !itemId) return
-  if (!['Business owner', 'Outlet manager', 'Platform operator'].includes(context.role)) {
-    res.status(403).json({ error: { code: 'FORBIDDEN', request_id: requestId } })
-    return
-  }
   const body = req.body as { status?: string; priceMinor?: number; name?: string }
   if (body.status && !['AVAILABLE', 'PAUSED', 'SOLD_OUT'].includes(body.status)) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
@@ -365,6 +394,16 @@ async function handleQuote(req: Request, res: Response, requestId: string) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
     return
   }
+  if (body.tableId) {
+    const table = await getDatabasePool().query(
+      `SELECT id FROM tables WHERE id = $1 AND business_id = $2 AND outlet_id = $3`,
+      [body.tableId, context.businessId, context.outletId],
+    )
+    if (table.rowCount === 0) {
+      res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
+      return
+    }
+  }
 
   const itemIds = body.lines.map((line) => line.itemId)
   const items = await getDatabasePool().query(
@@ -416,14 +455,17 @@ async function handleOrders(req: Request, res: Response, requestId: string) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
   const result = await getDatabasePool().query(
-    `SELECT id, order_number, channel, order_status, payment_status, kitchen_status,
+    `SELECT id, business_id, outlet_id, order_number, channel, order_status, payment_status, kitchen_status,
             total_minor, table_id, note, created_at
      FROM orders
      WHERE business_id = $1 AND outlet_id = $2
      ORDER BY created_at DESC LIMIT 100`,
     [context.businessId, context.outletId],
   )
-  res.status(200).json({ orders: result.rows, request_id: requestId })
+  const orders = result.rows
+    .filter((row) => isWithinAccessScope(context, row))
+    .map(({ business_id: _businessId, outlet_id: _outletId, ...order }) => order)
+  res.status(200).json({ orders, request_id: requestId })
 }
 
 async function handleOrderCreate(req: Request, res: Response, requestId: string) {
@@ -439,6 +481,17 @@ async function handleOrderCreate(req: Request, res: Response, requestId: string)
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
+    if (body.tableId) {
+      const table = await client.query(
+        `SELECT id FROM tables WHERE id = $1 AND business_id = $2 AND outlet_id = $3`,
+        [body.tableId, context.businessId, context.outletId],
+      )
+      if (table.rowCount === 0) {
+        await client.query('ROLLBACK')
+        res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
+        return
+      }
+    }
     if (body.idempotencyKey) {
       const duplicate = await client.query(
         `SELECT id, order_number FROM orders WHERE business_id = $1 AND idempotency_key = $2`,
@@ -544,8 +597,9 @@ async function handleTender(req: Request, res: Response, requestId: string, orde
     )
     if (nextTotal === order.rows[0].total_minor) {
       await client.query(
-        `UPDATE orders SET payment_status = 'SETTLED', updated_at = now() WHERE id = $1`,
-        [orderId],
+        `UPDATE orders SET payment_status = 'SETTLED', updated_at = now()
+         WHERE id = $1 AND business_id = $2 AND outlet_id = $3`,
+        [orderId, context.businessId, context.outletId],
       )
     }
     await client.query('COMMIT')
@@ -571,10 +625,10 @@ async function handleKds(req: Request, res: Response, requestId: string) {
      FROM kitchen_tickets t
      JOIN orders o ON o.id = t.order_id
      LEFT JOIN order_lines l ON l.order_id = o.id
-     WHERE t.outlet_id = $1
+     WHERE t.outlet_id = $1 AND o.business_id = $2 AND o.outlet_id = $1
      GROUP BY t.id, o.order_number, o.channel, o.table_id, o.note, o.payment_status
      ORDER BY t.created_at DESC`,
-    [context.outletId],
+    [context.outletId, context.businessId],
   )
   res.status(200).json({ tickets: result.rows, request_id: requestId })
 }
@@ -592,8 +646,10 @@ async function handleKdsTransition(req: Request, res: Response, requestId: strin
   try {
     await client.query('BEGIN')
     const ticket = await client.query(
-      `SELECT id, status, order_id FROM kitchen_tickets WHERE id = $1 AND outlet_id = $2`,
-      [ticketId, context.outletId],
+      `SELECT t.id, t.status, t.order_id FROM kitchen_tickets t
+       JOIN orders o ON o.id = t.order_id
+       WHERE t.id = $1 AND t.outlet_id = $2 AND o.business_id = $3 AND o.outlet_id = $2`,
+      [ticketId, context.outletId, context.businessId],
     )
     if (ticket.rowCount === 0) {
       await client.query('ROLLBACK')
@@ -601,8 +657,8 @@ async function handleKdsTransition(req: Request, res: Response, requestId: strin
       return
     }
     await client.query(
-      `UPDATE kitchen_tickets SET status = $2, updated_at = now() WHERE id = $1`,
-      [ticketId, body.status],
+      `UPDATE kitchen_tickets SET status = $2, updated_at = now() WHERE id = $1 AND outlet_id = $3`,
+      [ticketId, body.status, context.outletId],
     )
     await client.query(
       `INSERT INTO kitchen_events (ticket_id, from_status, to_status, actor_user_id, request_id)
@@ -611,8 +667,8 @@ async function handleKdsTransition(req: Request, res: Response, requestId: strin
     )
     await client.query(
       `UPDATE orders SET kitchen_status = $2, updated_at = now()
-       WHERE id = $1`,
-      [ticket.rows[0].order_id, body.status],
+       WHERE id = $1 AND business_id = $3 AND outlet_id = $4`,
+      [ticket.rows[0].order_id, body.status, context.businessId, context.outletId],
     )
     await client.query('COMMIT')
     await audit(context, requestId, 'kds.ticket.transitioned', 'kitchen_ticket', ticketId)
@@ -660,6 +716,12 @@ export const api = onRequest(async (req, res) => {
 
   if (requestPath === '/health') {
     res.status(200).json({ status: 'OK', request_id: requestId })
+  } else if (
+    ((requestPath === '/public/menu' && req.method === 'GET')
+      || (requestPath === '/public/quotes' && req.method === 'POST'))
+    && !isPublicQrRoutesEnabled(process.env.PUBLIC_QR_ROUTES_ENABLED)
+  ) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
   } else if (requestPath === '/public/menu' && req.method === 'GET') {
     await handlePublicMenu(res, requestId)
   } else if (requestPath === '/public/quotes' && req.method === 'POST') {
