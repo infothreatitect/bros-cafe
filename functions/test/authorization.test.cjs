@@ -10,16 +10,21 @@ const {
   STAFF_ENDPOINTS,
 } = require('../lib/authorization.js')
 
-test('every staff endpoint allows only roles with its mapped permission', () => {
+test('staff endpoint role matrix', async (t) => {
   for (const endpoint of STAFF_ENDPOINTS) {
-    for (const role of PILOT_ROLES) {
-      const result = authorizeStaffEndpoint(role, endpoint.method, endpoint.examplePath)
-      if (ROLE_PERMISSIONS[role].includes(endpoint.action)) {
-        assert.deepEqual(result, { allowed: true, action: endpoint.action }, `${role} ${endpoint.method} ${endpoint.examplePath}`)
-      } else {
-        assert.deepEqual(result, { allowed: false, status: 403, code: 'FORBIDDEN' }, `${role} ${endpoint.method} ${endpoint.examplePath}`)
+    await t.test(`${endpoint.method} ${endpoint.examplePath}`, async (endpointTest) => {
+      for (const role of PILOT_ROLES) {
+        const allowed = ROLE_PERMISSIONS[role].includes(endpoint.action)
+        const result = authorizeStaffEndpoint(role, endpoint.method, endpoint.examplePath)
+        await endpointTest.test(`${role}: ${allowed ? 'allowed' : '403'}`, () => {
+          if (allowed) {
+            assert.deepEqual(result, { allowed: true, action: endpoint.action })
+          } else {
+            assert.deepEqual(result, { allowed: false, status: 403, code: 'FORBIDDEN' })
+          }
+        })
       }
-    }
+    })
   }
 })
 
@@ -63,6 +68,17 @@ test('refuses resources outside the membership business and outlet', () => {
   assert.equal(isWithinAccessScope(context, { business_id: 'business-1', outlet_id: 'outlet-1' }), true)
   assert.equal(isWithinAccessScope(context, { business_id: 'business-1', outlet_id: 'outlet-2' }), false)
   assert.equal(isWithinAccessScope(context, { business_id: 'business-2', outlet_id: 'outlet-1' }), false)
+})
+
+test('fake resource rows expose only the member business and outlet', () => {
+  const context = { businessId: 'business-1', outletId: 'outlet-1' }
+  const fakeOrders = [
+    { order_number: 'OWN-1', business_id: 'business-1', outlet_id: 'outlet-1' },
+    { order_number: 'OTHER-OUTLET', business_id: 'business-1', outlet_id: 'outlet-2' },
+    { order_number: 'OTHER-BUSINESS', business_id: 'business-2', outlet_id: 'outlet-1' },
+  ]
+  const visibleOrders = fakeOrders.filter((order) => isWithinAccessScope(context, order))
+  assert.deepEqual(visibleOrders.map((order) => order.order_number), ['OWN-1'])
 })
 
 test('public QR routes require explicit opt-in', () => {
