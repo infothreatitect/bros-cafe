@@ -481,6 +481,28 @@ async function handleOrders(req: Request, res: Response, requestId: string) {
   res.status(200).json({ orders, request_id: requestId })
 }
 
+async function handleCashCollection(req: Request, res: Response, requestId: string) {
+  const context = await getAccessContext(req, res, requestId)
+  if (!context) return
+  const result = await getDatabasePool().query(
+    `SELECT o.id, o.order_number,
+            GREATEST(o.total_minor - settled.amount_minor, 0)::integer AS amount_due_minor
+     FROM orders o
+     CROSS JOIN LATERAL (
+       SELECT COALESCE(SUM(p.amount_minor) FILTER (WHERE p.allocation_state = 'SETTLED'), 0) AS amount_minor
+       FROM payment_allocations p
+       WHERE p.order_id = o.id
+     ) settled
+     WHERE o.business_id = $1 AND o.outlet_id = $2
+       AND o.payment_status = 'UNPAID'
+       AND o.order_status NOT IN ('CANCELLED', 'REFUND_PENDING', 'REFUNDED')
+       AND o.total_minor > settled.amount_minor
+     ORDER BY o.created_at`,
+    [context.businessId, context.outletId],
+  )
+  res.status(200).json({ orders: result.rows, request_id: requestId })
+}
+
 async function handleOrderCreate(req: Request, res: Response, requestId: string) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
@@ -759,6 +781,8 @@ export const api = onRequest(async (req, res) => {
     await handleMenuUpdate(req, res, requestId, requestPath.split('/').at(-1))
   } else if (requestPath === '/quotes' && req.method === 'POST') {
     await handleQuote(req, res, requestId)
+  } else if (requestPath === '/cash-collection' && req.method === 'GET') {
+    await handleCashCollection(req, res, requestId)
   } else if (requestPath === '/orders' && req.method === 'GET') {
     await handleOrders(req, res, requestId)
   } else if (requestPath === '/orders' && req.method === 'POST') {

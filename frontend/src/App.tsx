@@ -40,6 +40,11 @@ type OrderRow = {
   total_minor: number
   created_at: string
 }
+type CashCollectionOrder = {
+  id: string
+  order_number: string
+  amount_due_minor: number
+}
 type TicketRow = {
   id: string
   status: string
@@ -502,6 +507,64 @@ function OrdersAndPaymentsPage({ user, payments }: { user: User; payments: boole
   )
 }
 
+function CashierPaymentsPage({ user }: { user: User }) {
+  const [orders, setOrders] = useState<CashCollectionOrder[]>([])
+  const [message, setMessage] = useState('')
+  const [busyOrderId, setBusyOrderId] = useState<string | null>(null)
+  const tenderKeys = useRef<Record<string, string>>({})
+  const load = useCallback(async () => {
+    try {
+      const data = await apiFetch<{ orders: CashCollectionOrder[] }>('/api/cash-collection', user)
+      setOrders(data.orders)
+      setMessage('')
+    } catch {
+      setMessage('Could not load unpaid orders.')
+    }
+  }, [user])
+  useEffect(() => { void load() }, [load])
+
+  async function recordCash(order: CashCollectionOrder) {
+    if (order.amount_due_minor <= 0 || busyOrderId) return
+    const idempotencyKey = tenderKeys.current[order.id] ?? crypto.randomUUID()
+    tenderKeys.current[order.id] = idempotencyKey
+    setBusyOrderId(order.id)
+    setMessage('')
+    try {
+      await apiFetch(`/api/orders/${order.id}/tenders`, user, {
+        method: 'POST',
+        body: JSON.stringify({ tenderType: 'CASH', amountMinor: order.amount_due_minor, idempotencyKey }),
+      })
+      delete tenderKeys.current[order.id]
+      setMessage(`Cash recorded for ${order.order_number}.`)
+      await load()
+    } catch {
+      setMessage('Cash was not recorded. You can safely retry.')
+    } finally {
+      setBusyOrderId(null)
+    }
+  }
+
+  return (
+    <section>
+      <PageHeader eyebrow="COUNTER COLLECTION" title="Cash payments" />
+      {message && <p className="notice glass-panel" role="status">{message}</p>}
+      <article className="panel glass-panel table-panel">
+        <p className="muted">Only record cash after it has been received. Card and UPI collection are not enabled.</p>
+        {orders.map((order) => (
+          <div className="payment-row" key={order.id}>
+            <strong>{order.order_number}</strong>
+            <strong>{formatMoney(order.amount_due_minor)} due</strong>
+            <button className="primary-button" disabled={busyOrderId !== null} onClick={() => void recordCash(order)}>
+              {busyOrderId === order.id ? 'Recording…' : 'Record cash received'}
+            </button>
+          </div>
+        ))}
+        {orders.length === 0 && !message && <p className="empty-state">No unpaid orders need cash collection.</p>}
+      </article>
+    </section>
+  )
+}
+
 function ReportsPage({ user }: { user: User }) {
   const [summary, setSummary] = useState<{ order_count: number; settled_minor: number; active_kitchen: number; unpaid_count: number } | null>(null)
   useEffect(() => { void apiFetch<{ summary: typeof summary }>('/api/reports/summary', user).then((data) => setSummary(data.summary)).catch(() => undefined) }, [user])
@@ -682,7 +745,7 @@ function StaffApplication({ user, profile }: { user: User; profile: StaffProfile
           <Route path="/menu" element={<StaffRoute path="/menu" profile={profile}><MenuPage user={user} /></StaffRoute>} />
           <Route path="/pricing" element={<StaffRoute path="/pricing" profile={profile}><PricingPage /></StaffRoute>} />
           <Route path="/tables" element={<StaffRoute path="/tables" profile={profile}><TablesPage user={user} /></StaffRoute>} />
-          <Route path="/payments" element={<StaffRoute path="/payments" profile={profile}><OrdersAndPaymentsPage user={user} payments /></StaffRoute>} />
+          <Route path="/payments" element={<StaffRoute path="/payments" profile={profile}>{profile.permissions.includes('reports.financial.read') ? <OrdersAndPaymentsPage user={user} payments /> : <CashierPaymentsPage user={user} />}</StaffRoute>} />
           <Route path="/reports" element={<StaffRoute path="/reports" profile={profile}><ReportsPage user={user} /></StaffRoute>} />
           <Route path="/audit" element={<StaffRoute path="/audit" profile={profile}><AuditPage user={user} /></StaffRoute>} />
           <Route path="/staff-access" element={<StaffRoute path="/staff-access" profile={profile}><PlaceholderPage eyebrow="STAFF ACCESS" title="Staff access" description="Manage named staff and role assignments. Server authorization is active; invitation management is a later foundation step." /></StaffRoute>} />

@@ -99,6 +99,7 @@ export const STAFF_ENDPOINTS: readonly StaffEndpoint[] = [
   { method: 'POST', examplePath: '/quotes', pattern: /^\/quotes$/, action: ACTIONS.quotesCreate },
   { method: 'GET', examplePath: '/orders', pattern: /^\/orders$/, action: ACTIONS.ordersRead },
   { method: 'POST', examplePath: '/orders', pattern: /^\/orders$/, action: ACTIONS.ordersCreate },
+  { method: 'GET', examplePath: '/cash-collection', pattern: /^\/cash-collection$/, action: ACTIONS.tendersRecord },
   { method: 'POST', examplePath: '/orders/order-1/tenders', pattern: /^\/orders\/[^/]+\/tenders$/, action: ACTIONS.tendersRecord },
   { method: 'GET', examplePath: '/kds/tickets', pattern: /^\/kds\/tickets$/, action: ACTIONS.kdsRead },
   { method: 'POST', examplePath: '/kds/tickets/ticket-1/transitions', pattern: /^\/kds\/tickets\/[^/]+\/transitions$/, action: ACTIONS.kdsTransition },
