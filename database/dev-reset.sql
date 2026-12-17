@@ -4,15 +4,27 @@
 -- that contains real or important data.
 
 DO $$
+DECLARE
+  marker_environment text;
 BEGIN
+  IF to_regclass('app_meta.branch_config') IS NULL THEN
+    RAISE EXCEPTION
+      'DEV RESET BLOCKED: app_meta.branch_config is missing';
+  END IF;
+
+  SELECT environment
+  INTO marker_environment
+  FROM app_meta.branch_config
+  WHERE singleton = true;
+
   IF current_setting('app.allow_dev_reset', true)
      IS DISTINCT FROM 'YES_I_UNDERSTAND_DEV_RESET'
-     OR current_setting('app.environment', true)
-        IS DISTINCT FROM 'dev'
+     OR marker_environment IS DISTINCT FROM 'dev'
   THEN
     RAISE EXCEPTION
       'DEV RESET BLOCKED: set app.allow_dev_reset to YES_I_UNDERSTAND_DEV_RESET '
-      'and app.environment to dev only on the DEVELOPMENT database';
+      'and set app_meta.branch_config.environment to dev only on the '
+      'DEVELOPMENT database';
   END IF;
 END;
 $$;

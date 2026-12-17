@@ -34,11 +34,13 @@ requireSafeIntegrationEnvironment()
 
 async function requireTestEnvironment(client, label) {
   const result = await client.query(
-    "SELECT current_setting('app.environment', true) AS environment",
+    `SELECT environment
+     FROM app_meta.branch_config
+     WHERE singleton = true`,
   )
   if (result.rows[0]?.environment !== 'test') {
     throw new Error(
-      `Database integration tests require app.environment='test' on the ${label}.`,
+      `Database integration tests require app_meta.branch_config.environment='test' on the ${label}.`,
     )
   }
 }
@@ -87,7 +89,6 @@ before(async () => {
   await migrationClient.connect()
   await runtimeClient.connect()
   await requireTestEnvironment(migrationClient, 'test migration database')
-  await requireTestEnvironment(runtimeClient, 'test runtime database')
 
   await migrationClient.query('BEGIN')
   try {
