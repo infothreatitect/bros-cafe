@@ -1,7 +1,6 @@
 -- Run this BEFORE migrations.
 -- Create the limited application login with plain SQL.
 -- Neon grants neon_superuser only to roles created through Console/CLI/API.
--- Run this only after the database migrations have created the tables.
 
 DO $$
 BEGIN
