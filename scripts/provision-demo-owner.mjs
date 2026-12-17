@@ -1,7 +1,10 @@
 import pg from "pg";
 import { initializeApp, deleteApp } from "firebase-admin/app";
 import { getAuth } from "firebase-admin/auth";
-import { normalizeSslMode, readDatabaseUrl } from "./lib/database-url.mjs";
+import {
+  normalizeSslMode,
+  readMigrationDatabaseUrl,
+} from "./lib/database-url.mjs";
 
 const { Client } = pg;
 const [authUid, email, businessName] = process.argv.slice(2);
@@ -41,7 +44,7 @@ let client;
 let transactionStarted = false;
 try {
   client = new Client({
-    connectionString: normalizeSslMode(readDatabaseUrl()),
+    connectionString: normalizeSslMode(readMigrationDatabaseUrl()),
     connectionTimeoutMillis: 10000,
   });
   await client.connect();

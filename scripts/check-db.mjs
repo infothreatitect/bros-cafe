@@ -1,5 +1,8 @@
 import pg from "pg";
-import { normalizeSslMode, readDatabaseUrl } from "./lib/database-url.mjs";
+import {
+  normalizeSslMode,
+  readMigrationDatabaseUrl,
+} from "./lib/database-url.mjs";
 
 const { Client } = pg;
 
@@ -9,7 +12,7 @@ async function checkDatabase() {
 
   try {
     client = new Client({
-      connectionString: normalizeSslMode(readDatabaseUrl()),
+      connectionString: normalizeSslMode(readMigrationDatabaseUrl()),
       connectionTimeoutMillis: 10000,
     });
 

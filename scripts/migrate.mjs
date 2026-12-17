@@ -2,7 +2,10 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import pg from "pg";
-import { normalizeSslMode, readDatabaseUrl } from "./lib/database-url.mjs";
+import {
+  normalizeSslMode,
+  readMigrationDatabaseUrl,
+} from "./lib/database-url.mjs";
 
 const { Client } = pg;
 const migrationsDirectory = fileURLToPath(new URL("../migrations/", import.meta.url));
@@ -19,7 +22,7 @@ if (migrationFiles.length === 0) {
 
   try {
     client = new Client({
-      connectionString: normalizeSslMode(readDatabaseUrl()),
+      connectionString: normalizeSslMode(readMigrationDatabaseUrl()),
       connectionTimeoutMillis: 10000,
     });
     await client.connect();

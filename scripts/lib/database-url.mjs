@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 
-export function readDatabaseUrl() {
+function readDatabaseUrl(variableName) {
   let contents;
 
   try {
@@ -12,13 +12,13 @@ export function readDatabaseUrl() {
   const assignment = contents
     .split(/\r?\n/)
     .map((line) => line.trim())
-    .find((line) => line.startsWith("DATABASE_URL="));
+    .find((line) => line.startsWith(`${variableName}=`));
 
   if (!assignment) {
-    throw new Error("DATABASE_URL is missing from .env.");
+    throw new Error(`${variableName} is missing from .env.`);
   }
 
-  let value = assignment.slice("DATABASE_URL=".length).trim();
+  let value = assignment.slice(`${variableName}=`.length).trim();
   if (value.length >= 2) {
     const quote = value[0];
     if ((quote === '"' || quote === "'") && value[value.length - 1] === quote) {
@@ -27,10 +27,14 @@ export function readDatabaseUrl() {
   }
 
   if (!value) {
-    throw new Error("DATABASE_URL is empty in .env.");
+    throw new Error(`${variableName} is empty in .env.`);
   }
 
   return value;
+}
+
+export function readMigrationDatabaseUrl() {
+  return readDatabaseUrl("MIGRATION_DATABASE_URL");
 }
 
 export function normalizeSslMode(connectionString) {

@@ -52,3 +52,25 @@ export function getDatabasePool() {
 
   return pool
 }
+
+export async function assertRuntimeDatabaseRole() {
+  const result = await getDatabasePool().query(`
+    SELECT rolsuper AS is_superuser,
+           EXISTS (
+             SELECT 1
+             FROM pg_catalog.pg_roles AS target_role
+             WHERE target_role.rolname = 'neon_superuser'
+               AND pg_catalog.pg_has_role(current_user, target_role.oid, 'MEMBER')
+           ) AS is_neon_superuser_member
+    FROM pg_catalog.pg_roles
+    WHERE rolname = current_user
+  `)
+
+  const role = result.rows[0] as
+    | { is_superuser: boolean; is_neon_superuser_member: boolean }
+    | undefined
+
+  if (!role || role.is_superuser || role.is_neon_superuser_member) {
+    throw new Error('Runtime database role is not allowed.')
+  }
+}

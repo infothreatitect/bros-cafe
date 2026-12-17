@@ -3,7 +3,7 @@ import { initializeApp } from 'firebase-admin/app'
 import { onRequest } from 'firebase-functions/v2/https'
 import type { Request, Response } from 'express'
 import { randomUUID } from 'node:crypto'
-import { getDatabasePool } from './database'
+import { assertRuntimeDatabaseRole, getDatabasePool } from './database'
 import { calculateTaxMinor, isAllowedKitchenTransition } from './domain'
 import {
   authorizeStaffEndpoint,
@@ -20,6 +20,10 @@ if (!projectId.startsWith('demo-') || !process.env.FIREBASE_AUTH_EMULATOR_HOST) 
 }
 
 initializeApp({ projectId })
+
+const runtimeDatabaseGuard = assertRuntimeDatabaseRole()
+  .then(() => null)
+  .catch(() => new Error('Runtime database role guard failed.'))
 
 interface AccessContext {
   userId: string
@@ -773,6 +777,13 @@ async function handleAudit(req: Request, res: Response, requestId: string) {
 export const api = onRequest(async (req, res) => {
   const requestId = randomUUID()
   const requestPath = req.path.replace(/^\/api(?=\/|$)/, '')
+
+  if (await runtimeDatabaseGuard) {
+    res.status(503).json({
+      error: { code: 'DATABASE_ROLE_REJECTED', request_id: requestId },
+    })
+    return
+  }
 
   if (requestPath === '/health') {
     res.status(200).json({ status: 'OK', request_id: requestId })
