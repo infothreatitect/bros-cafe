@@ -32,6 +32,17 @@ function requireSafeIntegrationEnvironment() {
 
 requireSafeIntegrationEnvironment()
 
+async function requireTestEnvironment(client, label) {
+  const result = await client.query(
+    "SELECT current_setting('app.environment', true) AS environment",
+  )
+  if (result.rows[0]?.environment !== 'test') {
+    throw new Error(
+      `Database integration tests require app.environment='test' on the ${label}.`,
+    )
+  }
+}
+
 function normalizeSslMode(connectionString) {
   const url = new URL(connectionString)
   const sslMode = url.searchParams.get('sslmode')
@@ -75,6 +86,8 @@ const ids = {
 before(async () => {
   await migrationClient.connect()
   await runtimeClient.connect()
+  await requireTestEnvironment(migrationClient, 'test migration database')
+  await requireTestEnvironment(runtimeClient, 'test runtime database')
 
   await migrationClient.query('BEGIN')
   try {
