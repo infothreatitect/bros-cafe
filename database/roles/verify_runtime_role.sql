@@ -3,7 +3,8 @@
 
 BEGIN;
 
-GRANT bros_app TO CURRENT_USER WITH INHERIT FALSE SET TRUE;
+GRANT bros_app TO CURRENT_USER WITH INHERIT FALSE;
+GRANT bros_app TO CURRENT_USER WITH SET TRUE;
 
 DROP TABLE IF EXISTS public.runtime_role_drop_probe;
 CREATE TABLE public.runtime_role_drop_probe (id integer PRIMARY KEY);
