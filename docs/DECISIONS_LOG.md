@@ -72,6 +72,23 @@ All paths are under `/api/v1`. Do not implement the proposed route changes until
 - Audit-log access remains limited to Business owner and Outlet manager. More than one active membership continues to be rejected.
 - Public QR routes remain disabled by default.
 
+## H2a database access decisions
+
+- Use four clearly separate database URL variables:
+  - `MIGRATION_DATABASE_URL` for owner-login migration and provisioning scripts.
+  - `DATABASE_URL` for the limited runtime login used only by Cloud Functions.
+  - `TEST_DATABASE_URL` for the limited runtime login on the Neon test branch.
+  - `TEST_MIGRATION_DATABASE_URL` for the owner login on the Neon test branch.
+- Never print or log a connection string. The Functions runtime reads only `DATABASE_URL` and checks `rolsuper` plus membership in `neon_superuser` before serving requests.
+- Neon’s current documentation confirms that Console, CLI/API, and default CLI-created roles receive `neon_superuser` powers. The `bros_app` runtime role is therefore created with plain SQL and receives explicit, table-specific grants.
+- `bros_app` has CONNECT and schema USAGE, but no CREATE, role-management, superuser, or `BYPASSRLS` capability. It has no DELETE privilege. Append-only `audit_events` and `kitchen_events` receive only SELECT/INSERT, while `kitchen_tickets`, `orders`, and other mutable operational tables receive the required SELECT/INSERT/UPDATE privileges.
+- Migration 004 contains explicit `GRANT` statements rather than relying on default privileges. Explicit grants are easier to review and remain correct when a new table or future default rule changes; default privileges could otherwise give the role more access than intended.
+- Migration 004 adds `business_id` and `outlet_id` to tenant child tables and uses composite foreign keys. A child row can therefore point only to a parent from the same business and outlet.
+- The demo seed is non-GST: `outlet_tax_settings` starts with `is_enabled=false` and `tax_rate_basis_points=0`, and existing demo menu items are changed to zero tax.
+- Database integration tests require `ALLOW_DB_TESTS=1`, `TEST_DATABASE_URL`, and `TEST_MIGRATION_DATABASE_URL`. They refuse to run if test URLs match development URLs or each other. Runtime checks use `TEST_DATABASE_URL`; the owner login is used only to seed and clean test data and to apply migrations to a temporary schema.
+- The development reset SQL is intentionally not exposed through a script. It requires a custom safety setting and is only for a development database.
+- Proposed Node alignment: keep the Functions target on Node 22 and run Node 22 locally for Firebase emulation, because the current Codespace Node 24 runtime does not match the declared package target. This change was not made without owner approval.
+
 ## Existing implementation notes from the remote baseline
 
 These notes describe code already present in the remote baseline; they do not expand the owner-approved delivery scope above.

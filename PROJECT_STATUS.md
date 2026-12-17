@@ -28,6 +28,11 @@
 - Added `migrations/003_qr_token_scoping.sql` from the laptop reference branch. This task did not run migrations or connect to Neon; the owner reports 003 was already applied to the development database, but this was not independently checked.
 - Added database-free authorization tests for every staff endpoint/role pair, membership ambiguity, cross-business/outlet scope, public-route defaults, and frontend route permissions.
 - Expanded authorization test output with named endpoint/role cases and an in-memory resource fixture that excludes another outlet and business.
+- Added separate migration, runtime, test runtime, and test migration database URL names. The Functions runtime reads only `DATABASE_URL` and refuses to start when its login is a superuser or a `neon_superuser` member.
+- Added a plain-SQL `bros_app` runtime role, verification SQL, explicit table grants, and migration 004 tenant-scoping constraints.
+- Migration 004 adds tenant IDs and composite foreign keys to order lines, payment allocations, kitchen tickets, kitchen events, and QR tokens; it also adds a zero-tax outlet setting and removes demo tax.
+- Added guarded database integration tests for tenant isolation, limited cashier responses, runtime-role restrictions, and migration 003/004 application. The tests are not run by the database-free test command.
+- Added a development-only reset SQL file with an explicit safety setting; no reset script was added.
 
 ## Not included
 
@@ -42,4 +47,4 @@
 - Complete end-to-end browser test timing for cold-start Functions requests.
 - Continue pricing worker, loyalty ledger, and offline sync implementation.
 - Complete the Neon backup/restore drill and document RPO/RTO (requires Neon console/provider settings).
-- Use a matching Node 22 runtime for local Functions emulation before deployment; the host currently runs Node 24 and the emulator emits a compatibility warning.
+- Align the local Functions runtime with the declared Node 22 package target before deployment. The proposed approach is to use Node 22 in the Codespace for emulation while keeping the Functions runtime/package target on Node 22; no Node change was made in this task.
