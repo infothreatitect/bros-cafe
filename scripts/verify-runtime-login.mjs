@@ -4,9 +4,15 @@ import pg from "pg";
 const { Client } = pg;
 const connectionString = process.env.DATABASE_URL;
 
-if (!connectionString) {
-  console.error("DATABASE_URL is not configured.");
-  process.exit(1);
+async function runCheck(checkName, check) {
+  try {
+    await check();
+    return true;
+  } catch {
+    console.error(`Check failed: ${checkName}`);
+    process.exitCode = 1;
+    return false;
+  }
 }
 
 function normalizeSslMode(value) {
@@ -49,6 +55,11 @@ async function assertPrivilege(client, tableName, privilege) {
   }
 }
 
+if (!connectionString) {
+  console.error("Check failed: database-url-configured");
+  process.exit(1);
+}
+
 const requiredPrivileges = [
   ["public.businesses", "SELECT"],
   ["public.outlets", "SELECT"],
@@ -87,59 +98,87 @@ const requiredPrivileges = [
   ["public.audit_events", "INSERT"],
 ];
 
-const client = new Client({
-  connectionString: normalizeSslMode(connectionString),
-  connectionTimeoutMillis: 10000,
-  application_name: "bros-cafe-runtime-login-verification",
-});
+let client;
+try {
+  client = new Client({
+    connectionString: normalizeSslMode(connectionString),
+    connectionTimeoutMillis: 10000,
+    application_name: "bros-cafe-runtime-login-verification",
+  });
+} catch {
+  console.error("Check failed: runtime-client-configured");
+  process.exit(1);
+}
 
 try {
-  await client.connect();
+  if (!await runCheck("connect-runtime-login", () => client.connect())) {
+    throw new Error();
+  }
 
-  const roleResult = await client.query(`
-    SELECT rolsuper,
-           EXISTS (
-             SELECT 1
-             FROM pg_catalog.pg_roles AS target_role
-             WHERE target_role.rolname = 'neon_superuser'
-               AND pg_catalog.pg_has_role(current_user, target_role.oid, 'MEMBER')
-           ) AS is_neon_superuser_member
-    FROM pg_catalog.pg_roles
-    WHERE rolname = current_user
-  `);
-  if (
-    roleResult.rows[0]?.rolsuper === true
-    || roleResult.rows[0]?.is_neon_superuser_member === true
-  ) {
-    throw new Error("The runtime login is a superuser or neon_superuser member.");
+  if (!await runCheck("runtime-role-not-superuser", async () => {
+    const roleResult = await client.query(`
+      SELECT rolsuper,
+             EXISTS (
+               SELECT 1
+               FROM pg_catalog.pg_roles AS target_role
+               WHERE target_role.rolname = 'neon_superuser'
+                 AND pg_catalog.pg_has_role(current_user, target_role.oid, 'MEMBER')
+             ) AS is_neon_superuser_member
+      FROM pg_catalog.pg_roles
+      WHERE rolname = current_user
+    `);
+    if (
+      roleResult.rows[0]?.rolsuper === true
+      || roleResult.rows[0]?.is_neon_superuser_member === true
+    ) {
+      throw new Error();
+    }
+  })) {
+    throw new Error();
   }
 
   const probeName = `runtime_role_create_probe_${randomUUID().replaceAll("-", "")}`;
-  await assertDenied(
+  if (!await runCheck("deny-create-table", () => assertDenied(
     client,
     `CREATE TABLE public.${quoteIdentifier(probeName)} (id integer)`,
     "42501",
-  );
-  await assertDenied(client, "DROP TABLE public.audit_events", "42501");
-  await assertDenied(
+  ))) {
+    throw new Error();
+  }
+  if (!await runCheck("deny-drop-audit-events", () => assertDenied(
+    client,
+    "DROP TABLE public.audit_events",
+    "42501",
+  ))) {
+    throw new Error();
+  }
+  if (!await runCheck("deny-update-audit-events", () => assertDenied(
     client,
     "UPDATE public.audit_events SET action = action WHERE false",
     "42501",
-  );
-  await assertDenied(
+  ))) {
+    throw new Error();
+  }
+  if (!await runCheck("deny-delete-audit-events", () => assertDenied(
     client,
     "DELETE FROM public.audit_events WHERE false",
     "42501",
-  );
-
-  for (const [tableName, privilege] of requiredPrivileges) {
-    await assertPrivilege(client, tableName, privilege);
+  ))) {
+    throw new Error();
   }
 
-  console.log("Runtime login verification passed.");
+  for (const [tableName, privilege] of requiredPrivileges) {
+    await runCheck(
+      `privilege-${tableName}-${privilege}`,
+      () => assertPrivilege(client, tableName, privilege),
+    );
+  }
+
+  if (process.exitCode !== 1) {
+    console.log("Runtime login verification passed.");
+  }
 } catch {
-  console.error("Runtime login verification failed.");
-  process.exitCode = 1;
+  // runCheck already printed the failed check name.
 } finally {
-  await client.end();
+  await runCheck("close-runtime-login", () => client.end());
 }
