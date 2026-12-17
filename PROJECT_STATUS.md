@@ -33,7 +33,7 @@
 - Migration 004 adds tenant IDs and composite foreign keys to order lines, payment allocations, kitchen tickets, kitchen events, and QR tokens; it also adds a zero-tax outlet setting and removes demo tax.
 - Added guarded database integration tests for tenant isolation, limited cashier responses, runtime-role restrictions, and migration 003/004 application. The tests are not run by the database-free test command.
 - Added a development-only reset SQL file with an explicit safety setting; no reset script was added.
-- Hardened the development reset with `IS DISTINCT FROM`, a required `app.environment='dev'` marker, and no schema `CREATE` privilege for `PUBLIC`.
+- Hardened the development reset with `IS DISTINCT FROM`, a required `app_meta.branch_config.environment='dev'` marker, and no schema `CREATE` privilege for `PUBLIC`.
 - Made `database/roles/runtime_role.sql` role-only and documented that future migrations must grant every table privilege `bros_app` needs.
 - Added `database/set_environment_marker.sql`, `docs/H2_RUNBOOK.md`, and a test-environment guard for database integration tests.
 - Added transaction-safe runtime-role verification SQL and a non-running `scripts/verify-runtime-login.mjs` checker for the real `DATABASE_URL` login.
