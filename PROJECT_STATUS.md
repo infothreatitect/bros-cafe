@@ -37,6 +37,8 @@
 - Made `database/roles/runtime_role.sql` role-only and documented that future migrations must grant every table privilege `bros_app` needs.
 - Added `database/set_environment_marker.sql`, `docs/H2_RUNBOOK.md`, and a test-environment guard for database integration tests.
 - Added transaction-safe runtime-role verification SQL and a non-running `scripts/verify-runtime-login.mjs` checker for the real `DATABASE_URL` login.
+- Replaced the unreliable database-level environment setting with an `app_meta.branch_config` marker table. The development reset now reads that table and fails closed, database integration tests require the test marker through the test migration login, and the runtime-login checker reports only failed check names.
+- Updated the H2 runbook for the separate migration/runtime URLs, direct migration/test connections, post-migration runtime verification, and the H3 demo-account provisioning deferment.
 - Added a root `.nvmrc` containing Node 22.
 
 ## Not included

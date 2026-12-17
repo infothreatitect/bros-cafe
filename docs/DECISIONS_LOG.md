@@ -87,14 +87,15 @@ All paths are under `/api/v1`. Do not implement the proposed route changes until
 - Migration 004 adds `business_id` and `outlet_id` to tenant child tables and uses composite foreign keys. A child row can therefore point only to a parent from the same business and outlet.
 - The demo seed is non-GST: `outlet_tax_settings` starts with `is_enabled=false` and `tax_rate_basis_points=0`, and existing demo menu items are changed to zero tax.
 - Database integration tests require `ALLOW_DB_TESTS=1`, `TEST_DATABASE_URL`, and `TEST_MIGRATION_DATABASE_URL`. They refuse to run if test URLs match development URLs or each other. Runtime checks use `TEST_DATABASE_URL`; the owner login is used only to seed and clean test data and to apply migrations to a temporary schema.
-- Database integration tests also require the connected database to report `app.environment='test'`. The marker is set by `database/set_environment_marker.sql`; `ALTER DATABASE` settings apply to future connections.
-- `database/set_environment_marker.sql` uses dynamic SQL with `current_database()` only to set the branch database's marker. It is not a database guard because all Neon branches share the database name.
+- Database integration tests require `app_meta.branch_config.environment='test'`, read through the test migration login. The test runtime login is not used for the marker check.
+- `database/set_environment_marker.sql` creates `app_meta` and `app_meta.branch_config` if missing, upserts the singleton row to `environment='dev'`, and revokes all privileges on `app_meta` from `bros_app`. Change the one quoted value to `'test'` for the test branch.
+- `app_meta.branch_config` uses a boolean singleton primary key with a default and check, plus non-null text environment restricted to `dev` or `test`.
 - The development reset SQL is intentionally not exposed through a script. It requires a custom safety setting and is only for a development database.
-- `database/dev-reset.sql` requires both `app.allow_dev_reset='YES_I_UNDERSTAND_DEV_RESET'` and `app.environment='dev'`. Its `IS DISTINCT FROM` checks also block a missing marker.
+- `database/dev-reset.sql` requires both `app.allow_dev_reset='YES_I_UNDERSTAND_DEV_RESET'` and `app_meta.branch_config.environment='dev'`. It uses `IS DISTINCT FROM`, handles a missing table, and fails closed for a missing row or NULL value. It reads `app_meta` but does not alter it.
 - `database/roles/runtime_role.sql` creates or alters `bros_app` and grants only role-level `CONNECT` and schema `USAGE`. Table privileges live in migrations; migration 004 contains the current explicit grants.
 - `database/roles/verify_runtime_role.sql` grants `bros_app` to the owner login with `INHERIT FALSE` and `SET TRUE`, switches roles, checks denials, then resets and revokes the membership in one transaction.
-- `scripts/verify-runtime-login.mjs` connects with `DATABASE_URL` and checks the real runtime login's denials and positive table privileges. It is a manual checker and was not run.
-- `docs/H2_RUNBOOK.md` is the supported fresh-reset and test-branch setup order. Migrations are applied only by `npm run db:migrate`.
+- `scripts/verify-runtime-login.mjs` connects with `DATABASE_URL` and checks the real runtime login's denials and positive table privileges. A failed check prints only its check name, never connection details or server messages. It is a manual checker and was not run.
+- `docs/H2_RUNBOOK.md` is the supported fresh-reset and test-branch setup order. It separates migration and runtime URLs, requires direct non-pooled migration/test URLs, runs the runtime-login checker after migrations, and defers demo-account provisioning to H3. Migrations are applied only by `npm run db:migrate`.
 - The root `.nvmrc` selects Node 22 to match the Functions package target.
 
 ## Existing implementation notes from the remote baseline
