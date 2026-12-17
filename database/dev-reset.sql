@@ -6,16 +6,19 @@
 DO $$
 BEGIN
   IF current_setting('app.allow_dev_reset', true)
-     <> 'YES_I_UNDERSTAND_DEV_RESET'
+     IS DISTINCT FROM 'YES_I_UNDERSTAND_DEV_RESET'
+     OR current_setting('app.environment', true)
+        IS DISTINCT FROM 'dev'
   THEN
     RAISE EXCEPTION
       'DEV RESET BLOCKED: set app.allow_dev_reset to YES_I_UNDERSTAND_DEV_RESET '
-      'only on the DEVELOPMENT database';
+      'and app.environment to dev only on the DEVELOPMENT database';
   END IF;
 END;
 $$;
 
 DROP SCHEMA public CASCADE;
 CREATE SCHEMA public;
-GRANT USAGE, CREATE ON SCHEMA public TO public;
+GRANT USAGE ON SCHEMA public TO public;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;
 
