@@ -33,6 +33,11 @@
 - Migration 004 adds tenant IDs and composite foreign keys to order lines, payment allocations, kitchen tickets, kitchen events, and QR tokens; it also adds a zero-tax outlet setting and removes demo tax.
 - Added guarded database integration tests for tenant isolation, limited cashier responses, runtime-role restrictions, and migration 003/004 application. The tests are not run by the database-free test command.
 - Added a development-only reset SQL file with an explicit safety setting; no reset script was added.
+- Hardened the development reset with `IS DISTINCT FROM`, a required `app.environment='dev'` marker, and no schema `CREATE` privilege for `PUBLIC`.
+- Made `database/roles/runtime_role.sql` role-only and documented that future migrations must grant every table privilege `bros_app` needs.
+- Added `database/set_environment_marker.sql`, `docs/H2_RUNBOOK.md`, and a test-environment guard for database integration tests.
+- Added transaction-safe runtime-role verification SQL and a non-running `scripts/verify-runtime-login.mjs` checker for the real `DATABASE_URL` login.
+- Added a root `.nvmrc` containing Node 22.
 
 ## Not included
 
@@ -47,4 +52,4 @@
 - Complete end-to-end browser test timing for cold-start Functions requests.
 - Continue pricing worker, loyalty ledger, and offline sync implementation.
 - Complete the Neon backup/restore drill and document RPO/RTO (requires Neon console/provider settings).
-- Align the local Functions runtime with the declared Node 22 package target before deployment. The proposed approach is to use Node 22 in the Codespace for emulation while keeping the Functions runtime/package target on Node 22; no Node change was made in this task.
+- Run Node 22 locally for Firebase emulation using the new root `.nvmrc`.
