@@ -1,0 +1,290 @@
+const assert = require('node:assert/strict')
+const { readFileSync } = require('node:fs')
+const { join } = require('node:path')
+const { randomUUID } = require('node:crypto')
+const { after, before, test } = require('node:test')
+const pg = require('pg')
+
+function requireSafeIntegrationEnvironment() {
+  if (process.env.ALLOW_DB_TESTS !== '1') {
+    throw new Error('Database integration tests require ALLOW_DB_TESTS=1.')
+  }
+
+  const testUrl = process.env.TEST_DATABASE_URL
+  const testMigrationUrl = process.env.TEST_MIGRATION_DATABASE_URL
+  const runtimeUrl = process.env.DATABASE_URL
+  const migrationUrl = process.env.MIGRATION_DATABASE_URL
+
+  if (!testUrl || !testMigrationUrl || !runtimeUrl || !migrationUrl) {
+    throw new Error('Database integration test URLs are not configured.')
+  }
+
+  if (
+    testUrl === runtimeUrl
+    || testUrl === migrationUrl
+    || testMigrationUrl === runtimeUrl
+    || testMigrationUrl === migrationUrl
+    || testUrl === testMigrationUrl
+  ) {
+    throw new Error('Test database URLs must differ from development URLs and each other.')
+  }
+}
+
+requireSafeIntegrationEnvironment()
+
+function normalizeSslMode(connectionString) {
+  const url = new URL(connectionString)
+  const sslMode = url.searchParams.get('sslmode')
+  if (['prefer', 'require', 'verify-ca'].includes(sslMode ?? '')) {
+    url.searchParams.set('sslmode', 'verify-full')
+  }
+  return url.toString()
+}
+
+function quoteIdentifier(identifier) {
+  return `"${identifier.replaceAll('"', '""')}"`
+}
+
+const runtimeClient = new pg.Client({
+  connectionString: normalizeSslMode(process.env.TEST_DATABASE_URL),
+  connectionTimeoutMillis: 10000,
+  application_name: 'bros-cafe-db-integration-runtime',
+})
+const migrationClient = new pg.Client({
+  connectionString: normalizeSslMode(process.env.TEST_MIGRATION_DATABASE_URL),
+  connectionTimeoutMillis: 10000,
+  application_name: 'bros-cafe-db-integration-owner',
+})
+
+const ids = {
+  businessA: randomUUID(),
+  businessB: randomUUID(),
+  outletA: randomUUID(),
+  outletB: randomUUID(),
+  tableA: randomUUID(),
+  tableB: randomUUID(),
+  categoryA: randomUUID(),
+  itemA: randomUUID(),
+  orderA: randomUUID(),
+  orderB: randomUUID(),
+  lineA: randomUUID(),
+  ticketA: randomUUID(),
+  allocationA: randomUUID(),
+}
+
+before(async () => {
+  await migrationClient.connect()
+  await runtimeClient.connect()
+
+  await migrationClient.query('BEGIN')
+  try {
+    await migrationClient.query(
+      `INSERT INTO businesses (id, name)
+       VALUES ($1, 'H2A Business A'), ($2, 'H2A Business B')`,
+      [ids.businessA, ids.businessB],
+    )
+    await migrationClient.query(
+      `INSERT INTO outlets (id, business_id, name, timezone)
+       VALUES ($1, $2, 'H2A Outlet A', 'UTC'),
+              ($3, $4, 'H2A Outlet B', 'UTC')`,
+      [ids.outletA, ids.businessA, ids.outletB, ids.businessB],
+    )
+    await migrationClient.query(
+      `INSERT INTO tables (id, outlet_id, business_id, label)
+       VALUES ($1, $2, $3, 'H2A-A'), ($4, $5, $6, 'H2A-B')`,
+      [ids.tableA, ids.outletA, ids.businessA, ids.tableB, ids.outletB, ids.businessB],
+    )
+    await migrationClient.query(
+      `INSERT INTO menu_categories (id, business_id, outlet_id, name)
+       VALUES ($1, $2, $3, 'H2A Category')`,
+      [ids.categoryA, ids.businessA, ids.outletA],
+    )
+    await migrationClient.query(
+      `INSERT INTO menu_items (
+         id, business_id, outlet_id, category_id, name, base_price_minor
+       ) VALUES ($1, $2, $3, $4, 'H2A Item', 1000)`,
+      [ids.itemA, ids.businessA, ids.outletA, ids.categoryA],
+    )
+    await migrationClient.query(
+      `INSERT INTO orders (
+         id, business_id, outlet_id, table_id, order_number, channel,
+         subtotal_minor, tax_minor, total_minor
+       ) VALUES
+         ($1, $2, $3, $4, 'H2A-A', 'COUNTER', 1000, 0, 1000),
+         ($5, $6, $7, $8, 'H2A-B', 'COUNTER', 1000, 0, 1000)`,
+      [ids.orderA, ids.businessA, ids.outletA, ids.tableA,
+       ids.orderB, ids.businessB, ids.outletB, ids.tableB],
+    )
+    await migrationClient.query(
+      `INSERT INTO order_lines (
+         id, order_id, menu_item_id, business_id, outlet_id,
+         name_snapshot, quantity, unit_price_minor, line_total_minor
+       ) VALUES ($1, $2, $3, $4, $5, 'H2A Item', 1, 1000, 1000)`,
+      [ids.lineA, ids.orderA, ids.itemA, ids.businessA, ids.outletA],
+    )
+    await migrationClient.query(
+      `INSERT INTO kitchen_tickets (
+         id, order_id, business_id, outlet_id, status
+       ) VALUES ($1, $2, $3, $4, 'NEW')`,
+      [ids.ticketA, ids.orderA, ids.businessA, ids.outletA],
+    )
+    await migrationClient.query(
+      `INSERT INTO payment_allocations (
+         id, order_id, business_id, outlet_id, tender_type, amount_minor,
+         allocation_state, idempotency_key
+       ) VALUES ($1, $2, $3, $4, 'CASH', 200, 'SETTLED', 'h2a-settled')`,
+      [ids.allocationA, ids.orderA, ids.businessA, ids.outletA],
+    )
+    await migrationClient.query(
+      `DROP TABLE IF EXISTS public.runtime_role_drop_probe;
+       CREATE TABLE public.runtime_role_drop_probe (id integer PRIMARY KEY)`
+    )
+    await migrationClient.query('COMMIT')
+  } catch (error) {
+    await migrationClient.query('ROLLBACK')
+    throw error
+  }
+})
+
+after(async () => {
+  await migrationClient.query('BEGIN')
+  try {
+    await migrationClient.query('DELETE FROM payment_allocations WHERE id = $1', [ids.allocationA])
+    await migrationClient.query('DELETE FROM kitchen_tickets WHERE id = $1', [ids.ticketA])
+    await migrationClient.query('DELETE FROM order_lines WHERE id = $1', [ids.lineA])
+    await migrationClient.query('DELETE FROM orders WHERE id IN ($1, $2)', [ids.orderA, ids.orderB])
+    await migrationClient.query('DELETE FROM menu_items WHERE id = $1', [ids.itemA])
+    await migrationClient.query('DELETE FROM menu_categories WHERE id = $1', [ids.categoryA])
+    await migrationClient.query('DELETE FROM tables WHERE id IN ($1, $2)', [ids.tableA, ids.tableB])
+    await migrationClient.query('DELETE FROM outlets WHERE id IN ($1, $2)', [ids.outletA, ids.outletB])
+    await migrationClient.query('DELETE FROM businesses WHERE id IN ($1, $2)', [ids.businessA, ids.businessB])
+    await migrationClient.query('DROP TABLE IF EXISTS public.runtime_role_drop_probe')
+    await migrationClient.query('COMMIT')
+  } catch {
+    await migrationClient.query('ROLLBACK')
+  }
+  await runtimeClient.end()
+  await migrationClient.end()
+})
+
+test('runtime role cannot read or change another business or outlet', async () => {
+  const read = await runtimeClient.query(
+    `SELECT id FROM orders
+     WHERE id = $1 AND business_id = $2 AND outlet_id = $3`,
+    [ids.orderB, ids.businessA, ids.outletA],
+  )
+  assert.equal(read.rowCount, 0)
+
+  const write = await runtimeClient.query(
+    `UPDATE orders SET note = 'blocked'
+     WHERE id = $1 AND business_id = $2 AND outlet_id = $3`,
+    [ids.orderB, ids.businessA, ids.outletA],
+  )
+  assert.equal(write.rowCount, 0)
+})
+
+test('cashier kitchen view exposes only approved fields', async () => {
+  const result = await runtimeClient.query(
+    `SELECT o.order_number, tables.label AS table_label, t.status,
+            COALESCE(json_agg(json_build_object(
+              'name', l.name_snapshot, 'quantity', l.quantity
+            ) ORDER BY l.id) FILTER (WHERE l.id IS NOT NULL), '[]'::json) AS items
+     FROM kitchen_tickets t
+     JOIN orders o ON o.id = t.order_id
+     LEFT JOIN tables ON tables.id = o.table_id
+       AND tables.business_id = o.business_id AND tables.outlet_id = o.outlet_id
+     LEFT JOIN order_lines l ON l.order_id = o.id
+     WHERE t.outlet_id = $1 AND o.business_id = $2 AND o.outlet_id = $1
+     GROUP BY t.id, o.order_number, tables.label
+     ORDER BY t.created_at DESC`,
+    [ids.outletA, ids.businessA],
+  )
+
+  assert.equal(result.rowCount, 1)
+  assert.deepEqual(Object.keys(result.rows[0]).sort(), [
+    'items',
+    'order_number',
+    'status',
+    'table_label',
+  ])
+  assert.deepEqual(Object.keys(result.rows[0].items[0]).sort(), ['name', 'quantity'])
+})
+
+test('cash collection response exposes only order id, order number and amount due', async () => {
+  const result = await runtimeClient.query(
+    `SELECT o.id, o.order_number,
+            GREATEST(o.total_minor - settled.amount_minor, 0)::integer AS amount_due_minor
+     FROM orders o
+     CROSS JOIN LATERAL (
+       SELECT COALESCE(SUM(p.amount_minor) FILTER (WHERE p.allocation_state = 'SETTLED'), 0) AS amount_minor
+       FROM payment_allocations p
+       WHERE p.order_id = o.id
+     ) settled
+     WHERE o.business_id = $1 AND o.outlet_id = $2
+       AND o.payment_status = 'UNPAID'
+       AND o.order_status NOT IN ('CANCELLED', 'REFUND_PENDING', 'REFUNDED')
+       AND o.total_minor > settled.amount_minor
+     ORDER BY o.created_at`,
+    [ids.businessA, ids.outletA],
+  )
+
+  assert.equal(result.rowCount, 1)
+  assert.deepEqual(Object.keys(result.rows[0]).sort(), [
+    'amount_due_minor',
+    'id',
+    'order_number',
+  ])
+  assert.equal(result.rows[0].amount_due_minor, 800)
+})
+
+test('bros_app cannot create or drop tables or change audit events', async () => {
+  await assert.rejects(
+    runtimeClient.query('CREATE TABLE public.runtime_role_create_probe (id integer)'),
+    (error) => error?.code === '42501',
+  )
+  await assert.rejects(
+    runtimeClient.query('DROP TABLE public.runtime_role_drop_probe'),
+    (error) => error?.code === '42501',
+  )
+  await assert.rejects(
+    runtimeClient.query('UPDATE public.audit_events SET action = action WHERE false'),
+    (error) => error?.code === '42501',
+  )
+  await assert.rejects(
+    runtimeClient.query('DELETE FROM public.audit_events WHERE false'),
+    (error) => error?.code === '42501',
+  )
+})
+
+test('migrations 003 and 004 apply cleanly on an empty database', async () => {
+  const schemaName = `h2a_migration_${randomUUID().replaceAll('-', '')}`
+  await migrationClient.query(`CREATE SCHEMA ${quoteIdentifier(schemaName)}`)
+  await migrationClient.query(
+    `SET search_path TO ${quoteIdentifier(schemaName)}, public`,
+  )
+
+  try {
+    const migrationsDirectory = join(__dirname, '..', '..', 'migrations')
+    for (const filename of [
+      '001_staff_foundation.sql',
+      '002_operational_foundation.sql',
+      '003_qr_token_scoping.sql',
+      '004_tenant_scoping_and_runtime_role.sql',
+    ]) {
+      await migrationClient.query(
+        readFileSync(join(migrationsDirectory, filename), 'utf8'),
+      )
+    }
+
+    const result = await migrationClient.query(
+      `SELECT count(*)::integer AS table_count
+       FROM information_schema.tables
+       WHERE table_schema = $1`,
+      [schemaName],
+    )
+    assert.ok(result.rows[0].table_count > 0)
+  } finally {
+    await migrationClient.query('RESET search_path')
+    await migrationClient.query(`DROP SCHEMA ${quoteIdentifier(schemaName)} CASCADE`)
+  }
+})

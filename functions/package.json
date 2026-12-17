@@ -8,7 +8,8 @@
   },
   "scripts": {
     "build": "tsc",
-    "test": "npm run build && node --test test/*.test.cjs"
+    "test": "npm run build && node --test test/*.test.cjs",
+    "test:db": "node --env-file=../.env --test test/database.integration.cjs"
   },
   "dependencies": {
     "firebase-admin": "^14.6.0",
