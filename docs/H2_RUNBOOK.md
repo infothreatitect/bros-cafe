@@ -25,8 +25,8 @@ records each filename in `schema_migrations`.
    - **File:** `database/set_environment_marker.sql`.
    - **URL variable:** none. Select the development branch in the Neon screen.
    - Run the file unchanged. It creates `app_meta.branch_config` and sets
-     `environment = 'dev'`. It also removes all privileges on `app_meta` from
-     `bros_app`.
+     `environment = 'dev'`. It has no optional `REVOKE` block because
+     `bros_app` has no access to `app_meta` by default.
 
 2. **Reset the development database**
    - **Neon screen:** SQL Editor, using the development branch.

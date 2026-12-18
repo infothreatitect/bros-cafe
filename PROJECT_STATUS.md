@@ -40,6 +40,10 @@
 - Replaced the unreliable database-level environment setting with an `app_meta.branch_config` marker table. The development reset now reads that table and fails closed, database integration tests require the test marker through the test migration login, and the runtime-login checker reports only failed check names.
 - Updated the H2 runbook for the separate migration/runtime URLs, direct migration/test connections, post-migration runtime verification, and the H3 demo-account provisioning deferment.
 - Added a root `.nvmrc` containing Node 22.
+- Added an idempotent local account seed for the four pilot roles. It refuses to run outside the local Auth emulator, writes random passwords only to the ignored `.dev-accounts.local` file, and provisions memberships for the existing demo business/outlet.
+- Added `docs/LOCAL_RUN_GUIDE.md` with Node 22 setup, build and emulator commands, ignored Functions/database environment files, Codespaces ports, sign-in steps, role checks, and stop instructions.
+- Changed quote creation to read `outlet_tax_settings`; tax is applied only when `is_enabled=true`, while order creation continues to use the quote's stored tax and total.
+- Simplified `database/set_environment_marker.sql` to a Neon SQL Editor-safe script without the optional `REVOKE` block.
 
 ## Not included
 

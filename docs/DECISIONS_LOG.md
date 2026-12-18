@@ -88,7 +88,7 @@ All paths are under `/api/v1`. Do not implement the proposed route changes until
 - The demo seed is non-GST: `outlet_tax_settings` starts with `is_enabled=false` and `tax_rate_basis_points=0`, and existing demo menu items are changed to zero tax.
 - Database integration tests require `ALLOW_DB_TESTS=1`, `TEST_DATABASE_URL`, and `TEST_MIGRATION_DATABASE_URL`. They refuse to run if test URLs match development URLs or each other. Runtime checks use `TEST_DATABASE_URL`; the owner login is used only to seed and clean test data and to apply migrations to a temporary schema.
 - Database integration tests require `app_meta.branch_config.environment='test'`, read through the test migration login. The test runtime login is not used for the marker check.
-- `database/set_environment_marker.sql` creates `app_meta` and `app_meta.branch_config` if missing, upserts the singleton row to `environment='dev'`, and revokes all privileges on `app_meta` from `bros_app`. Change the one quoted value to `'test'` for the test branch.
+- `database/set_environment_marker.sql` creates `app_meta` and `app_meta.branch_config` if missing and upserts the singleton row to `environment='dev'`. It has no `REVOKE` block because `bros_app` has no access to `app_meta` by default. Change the one quoted value to `'test'` for the test branch.
 - `app_meta.branch_config` uses a boolean singleton primary key with a default and check, plus non-null text environment restricted to `dev` or `test`.
 - The development reset SQL is intentionally not exposed through a script. It requires a custom safety setting and is only for a development database.
 - `database/dev-reset.sql` requires both `app.allow_dev_reset='YES_I_UNDERSTAND_DEV_RESET'` and `app_meta.branch_config.environment='dev'`. It uses `IS DISTINCT FROM`, handles a missing table, and fails closed for a missing row or NULL value. It reads `app_meta` but does not alter it.
@@ -97,6 +97,16 @@ All paths are under `/api/v1`. Do not implement the proposed route changes until
 - `scripts/verify-runtime-login.mjs` connects with `DATABASE_URL` and checks the real runtime login's denials and positive table privileges. A failed check prints only its check name, never connection details or server messages. It is a manual checker and was not run.
 - `docs/H2_RUNBOOK.md` is the supported fresh-reset and test-branch setup order. It separates migration and runtime URLs, requires direct non-pooled migration/test URLs, runs the runtime-login checker after migrations, and defers demo-account provisioning to H3. Migrations are applied only by `npm run db:migrate`.
 - The root `.nvmrc` selects Node 22 to match the Functions package target.
+
+## H3 local account and emulator decisions
+
+- The local account seed is `scripts/seed-dev-accounts.mjs`. It refuses to run unless `FIREBASE_AUTH_EMULATOR_HOST` is set and the Firebase project id starts with `demo-`.
+- The seed creates or updates the four named local accounts with random passwords. Passwords are written only to the git-ignored `.dev-accounts.local` file and are never printed.
+- The seed reads `MIGRATION_DATABASE_URL`, requires exactly one active demo business/outlet from migration 002, and does not create businesses or outlets.
+- Each provisioned user receives exactly one active membership. The seed deactivates prior active memberships, reactivates or inserts the intended membership, and writes one append-only audit event for each provision.
+- The emulator import/export folder is `.firebase/emulator-data`, which is git-ignored. The Functions emulator receives `DATABASE_URL` from the git-ignored `functions/.env`.
+- Public QR routes remain disabled by default. The H3 run guide does not enable either public-route environment flag.
+- Quote creation reads `outlet_tax_settings`. The setting's rate applies only when `is_enabled=true`; otherwise tax is zero. Order creation continues to use the quote's stored subtotal, tax, and total.
 
 ## Existing implementation notes from the remote baseline
 
