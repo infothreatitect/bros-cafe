@@ -3,6 +3,7 @@
     "check:db": "node scripts/check-db.mjs",
     "db:migrate": "node scripts/migrate.mjs",
     "provision:demo-owner": "node scripts/provision-demo-owner.mjs",
+    "provision:dev-accounts": "node scripts/seed-dev-accounts.mjs",
     "build:frontend": "npm run build --prefix frontend",
     "test:frontend": "npm test --prefix frontend",
     "lint:frontend": "npm run lint --prefix frontend",

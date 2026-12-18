@@ -15,3 +15,6 @@ lerna-debug.log*
 firebase-debug.log*
 *neon*.txt
 functions/lib/
+.dev-accounts.local
+functions/.env
+.firebase/emulator-data/
