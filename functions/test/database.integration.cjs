@@ -4,6 +4,7 @@ const { join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { after, before, test } = require('node:test')
 const pg = require('pg')
+const { calculateOutletTaxMinor } = require('../lib/domain.js')
 
 function requireSafeIntegrationEnvironment() {
   if (process.env.ALLOW_DB_TESTS !== '1') {
@@ -120,6 +121,12 @@ before(async () => {
       [ids.itemA, ids.businessA, ids.outletA, ids.categoryA],
     )
     await migrationClient.query(
+      `INSERT INTO outlet_tax_settings (
+         business_id, outlet_id, tax_rate_basis_points, is_enabled
+       ) VALUES ($1, $2, 0, false)`,
+      [ids.businessA, ids.outletA],
+    )
+    await migrationClient.query(
       `INSERT INTO orders (
          id, business_id, outlet_id, table_id, order_number, channel,
          subtotal_minor, tax_minor, total_minor
@@ -169,6 +176,10 @@ after(async () => {
     await migrationClient.query('DELETE FROM orders WHERE id IN ($1, $2)', [ids.orderA, ids.orderB])
     await migrationClient.query('DELETE FROM menu_items WHERE id = $1', [ids.itemA])
     await migrationClient.query('DELETE FROM menu_categories WHERE id = $1', [ids.categoryA])
+    await migrationClient.query(
+      'DELETE FROM outlet_tax_settings WHERE business_id = $1 AND outlet_id = $2',
+      [ids.businessA, ids.outletA],
+    )
     await migrationClient.query('DELETE FROM tables WHERE id IN ($1, $2)', [ids.tableA, ids.tableB])
     await migrationClient.query('DELETE FROM outlets WHERE id IN ($1, $2)', [ids.outletA, ids.outletB])
     await migrationClient.query('DELETE FROM businesses WHERE id IN ($1, $2)', [ids.businessA, ids.businessB])
@@ -249,6 +260,48 @@ test('cash collection response exposes only order id, order number and amount du
     'order_number',
   ])
   assert.equal(result.rows[0].amount_due_minor, 800)
+})
+
+test('quote tax reads the enabled outlet setting and zeroes disabled tax', async () => {
+  await migrationClient.query(
+    `UPDATE outlet_tax_settings
+     SET tax_rate_basis_points = 500, is_enabled = true
+     WHERE business_id = $1 AND outlet_id = $2`,
+    [ids.businessA, ids.outletA],
+  )
+  const enabled = await runtimeClient.query(
+    `SELECT tax_rate_basis_points, is_enabled
+     FROM outlet_tax_settings
+     WHERE business_id = $1 AND outlet_id = $2`,
+    [ids.businessA, ids.outletA],
+  )
+  assert.equal(
+    calculateOutletTaxMinor(1000, {
+      isEnabled: enabled.rows[0].is_enabled,
+      taxRateBasisPoints: enabled.rows[0].tax_rate_basis_points,
+    }),
+    50,
+  )
+
+  await migrationClient.query(
+    `UPDATE outlet_tax_settings
+     SET is_enabled = false
+     WHERE business_id = $1 AND outlet_id = $2`,
+    [ids.businessA, ids.outletA],
+  )
+  const disabled = await runtimeClient.query(
+    `SELECT tax_rate_basis_points, is_enabled
+     FROM outlet_tax_settings
+     WHERE business_id = $1 AND outlet_id = $2`,
+    [ids.businessA, ids.outletA],
+  )
+  assert.equal(
+    calculateOutletTaxMinor(1000, {
+      isEnabled: disabled.rows[0].is_enabled,
+      taxRateBasisPoints: disabled.rows[0].tax_rate_basis_points,
+    }),
+    0,
+  )
 })
 
 test('bros_app cannot create or drop tables or change audit events', async () => {

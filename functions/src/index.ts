@@ -4,7 +4,7 @@ import { onRequest } from 'firebase-functions/v2/https'
 import type { Request, Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { assertRuntimeDatabaseRole, getDatabasePool } from './database'
-import { calculateTaxMinor, isAllowedKitchenTransition } from './domain'
+import { calculateOutletTaxMinor, isAllowedKitchenTransition } from './domain'
 import {
   authorizeStaffEndpoint,
   isPublicQrRoutesEnabled,
@@ -267,11 +267,24 @@ async function handlePublicQuote(req: Request, res: Response, requestId: string)
   }
   const itemIds = body.lines.map((line) => line.itemId)
   const items = await getDatabasePool().query(
-    `SELECT id, name, base_price_minor, tax_rate_basis_points
+    `SELECT id, name, base_price_minor
      FROM menu_items
      WHERE business_id = $1 AND outlet_id = $2 AND status = 'AVAILABLE' AND id = ANY($3::uuid[])`,
     [outlet.rows[0].business_id, outlet.rows[0].outlet_id, itemIds],
   )
+  const taxSetting = await getDatabasePool().query(
+    `SELECT tax_rate_basis_points, is_enabled
+     FROM outlet_tax_settings
+     WHERE business_id = $1 AND outlet_id = $2`,
+    [outlet.rows[0].business_id, outlet.rows[0].outlet_id],
+  )
+  if (taxSetting.rowCount !== 1) {
+    throw new Error('Outlet tax setting is missing.')
+  }
+  const outletTaxSetting = {
+    isEnabled: taxSetting.rows[0].is_enabled,
+    taxRateBasisPoints: taxSetting.rows[0].tax_rate_basis_points,
+  }
   const byId = new Map(items.rows.map((row) => [row.id, row]))
   let subtotal = 0
   let tax = 0
@@ -287,7 +300,10 @@ async function handlePublicQuote(req: Request, res: Response, requestId: string)
       return
     }
     const lineSubtotal = item.base_price_minor * line.quantity
-    const lineTax = Math.floor((lineSubtotal * item.tax_rate_basis_points) / 10000)
+    const lineTax = calculateOutletTaxMinor(lineSubtotal, outletTaxSetting)
+    if (lineTax === null) {
+      throw new Error('Outlet tax calculation exceeded the supported range.')
+    }
     subtotal += lineSubtotal
     tax += lineTax
     snapshotLines.push({ itemId: item.id, name: item.name, quantity: line.quantity, unitPriceMinor: item.base_price_minor })
@@ -412,11 +428,24 @@ async function handleQuote(req: Request, res: Response, requestId: string) {
 
   const itemIds = body.lines.map((line) => line.itemId)
   const items = await getDatabasePool().query(
-    `SELECT id, name, base_price_minor, tax_rate_basis_points
+    `SELECT id, name, base_price_minor
      FROM menu_items
      WHERE business_id = $1 AND outlet_id = $2 AND status = 'AVAILABLE' AND id = ANY($3::uuid[])`,
     [context.businessId, context.outletId, itemIds],
   )
+  const taxSetting = await getDatabasePool().query(
+    `SELECT tax_rate_basis_points, is_enabled
+     FROM outlet_tax_settings
+     WHERE business_id = $1 AND outlet_id = $2`,
+    [context.businessId, context.outletId],
+  )
+  if (taxSetting.rowCount !== 1) {
+    throw new Error('Outlet tax setting is missing.')
+  }
+  const outletTaxSetting = {
+    isEnabled: taxSetting.rows[0].is_enabled,
+    taxRateBasisPoints: taxSetting.rows[0].tax_rate_basis_points,
+  }
   const byId = new Map(items.rows.map((row) => [row.id, row]))
   let subtotal = 0
   let tax = 0
@@ -436,7 +465,7 @@ async function handleQuote(req: Request, res: Response, requestId: string) {
       res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
       return
     }
-    const lineTax = calculateTaxMinor(lineSubtotal, item.tax_rate_basis_points)
+    const lineTax = calculateOutletTaxMinor(lineSubtotal, outletTaxSetting)
     if (
       lineTax === null
       || tax + lineTax > 2_147_483_647

@@ -1,6 +1,10 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
-const { calculateTaxMinor, isAllowedKitchenTransition } = require('../lib/domain.js')
+const {
+  calculateOutletTaxMinor,
+  calculateTaxMinor,
+  isAllowedKitchenTransition,
+} = require('../lib/domain.js')
 
 describe('kitchen ticket transitions', () => {
   it('allows the next step and cancellation from active states', () => {
@@ -22,5 +26,22 @@ describe('paise tax arithmetic', () => {
     assert.equal(calculateTaxMinor(1, 4999), 0)
     assert.equal(calculateTaxMinor(1, 5000), 1)
     assert.equal(calculateTaxMinor(2_147_483_647, 10_001), null)
+  })
+
+  it('uses the outlet tax rate only when the outlet setting is enabled', () => {
+    assert.equal(
+      calculateOutletTaxMinor(1000, {
+        isEnabled: true,
+        taxRateBasisPoints: 500,
+      }),
+      50,
+    )
+    assert.equal(
+      calculateOutletTaxMinor(1000, {
+        isEnabled: false,
+        taxRateBasisPoints: 500,
+      }),
+      0,
+    )
   })
 })

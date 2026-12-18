@@ -14,3 +14,13 @@ export function calculateTaxMinor(lineSubtotal: number, taxRateBasisPoints: numb
   if (amount > 2_147_483_647n) return null
   return Number(amount)
 }
+
+export function calculateOutletTaxMinor(
+  lineSubtotal: number,
+  setting: { isEnabled: boolean; taxRateBasisPoints: number },
+) {
+  return calculateTaxMinor(
+    lineSubtotal,
+    setting.isEnabled ? setting.taxRateBasisPoints : 0,
+  )
+}
