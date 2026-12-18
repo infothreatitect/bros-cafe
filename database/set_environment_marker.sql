@@ -12,14 +12,3 @@ INSERT INTO app_meta.branch_config (singleton, environment)
 VALUES (true, 'dev')
 ON CONFLICT (singleton)
 DO UPDATE SET environment = EXCLUDED.environment;
-
-DO $$
-BEGIN
-  IF EXISTS (
-    SELECT 1 FROM pg_catalog.pg_roles WHERE rolname = 'bros_app'
-  ) THEN
-    EXECUTE 'REVOKE ALL PRIVILEGES ON SCHEMA app_meta FROM bros_app';
-    EXECUTE 'REVOKE ALL PRIVILEGES ON app_meta.branch_config FROM bros_app';
-  END IF;
-END;
-$$;
