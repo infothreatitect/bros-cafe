@@ -17,6 +17,7 @@ import {
 
 const publicQrRoutesEnabled = isPublicQrRoutesEnabled(import.meta.env.VITE_PUBLIC_QR_ROUTES_ENABLED)
 
+type Addon = { id: string; name: string; priceMinor: number }
 type MenuItem = {
   id: string
   name: string
@@ -27,9 +28,11 @@ type MenuItem = {
   taxRateBasisPoints: number
   featured: boolean
   diet: 'VEG' | 'NON_VEG' | null
+  addons: Addon[]
 }
 type MenuCategory = { id: string; name: string; items: MenuItem[] }
 type CartLine = MenuItem & { quantity: number }
+type POSLine = CartLine & { key: string; addonIds: string[] }
 type TableRow = { id: string; label: string; capacity: number | null; status: string }
 type OrderRow = {
   id: string
@@ -46,6 +49,7 @@ type CashCollectionOrder = {
   order_number: string
   amount_due_minor: number
 }
+type KitchenItem = { name: string; quantity: number; addons: string[] }
 type TicketRow = {
   id: string
   status: string
@@ -54,13 +58,13 @@ type TicketRow = {
   order_number: string
   channel: string
   payment_status: string
-  items: Array<{ name: string; quantity: number }>
+  items: KitchenItem[]
 }
 type CashierKitchenTicket = {
   order_number: string
   table_label: string | null
   status: string
-  items: Array<{ name: string; quantity: number }>
+  items: KitchenItem[]
 }
 
 async function apiFetch<T>(path: string, user: User, options?: RequestInit): Promise<T> {
@@ -91,6 +95,19 @@ function formatMoney(minor: number) {
 function DietMark({ diet }: { diet: MenuItem['diet'] }) {
   const [tone, label] = diet === 'VEG' ? ['veg', 'Veg'] : diet === 'NON_VEG' ? ['non-veg', 'Non-veg'] : ['unmarked', 'Not marked']
   return <span className={`diet-mark ${tone}`}><i aria-hidden="true" />{label}</span>
+}
+
+function KitchenItems({ items }: { items: KitchenItem[] }) {
+  return (
+    <div className="kds-items">
+      {items.map((item, index) => (
+        <div key={`${item.name}-${index}`}>
+          <strong>{item.quantity}×</strong>
+          <span>{item.name}{item.addons.map((addon) => <b key={addon}>+ {addon}</b>)}</span>
+        </div>
+      ))}
+    </div>
+  )
 }
 
 function LoginPage() {
@@ -227,7 +244,7 @@ function OverviewPage({ user }: { user: User }) {
 
 function POSPage({ user }: { user: User }) {
   const [categories, setCategories] = useState<MenuCategory[]>([])
-  const [cart, setCart] = useState<CartLine[]>([])
+  const [cart, setCart] = useState<POSLine[]>([])
   const [quote, setQuote] = useState<{ quoteId: string; subtotalMinor: number; taxMinor: number; totalMinor: number } | null>(null)
   const [channel, setChannel] = useState('COUNTER')
   const [message, setMessage] = useState('')
@@ -239,15 +256,28 @@ function POSPage({ user }: { user: User }) {
   }, [user])
 
   const allItems = categories.flatMap((category) => category.items)
-  const cartSubtotal = cart.reduce((sum, item) => sum + item.priceMinor * item.quantity, 0)
+  const cartSubtotal = cart.reduce((sum, line) => sum + unitPrice(line) * line.quantity, 0)
+
+  function unitPrice(line: POSLine) {
+    return line.addons.reduce((sum, addon) => line.addonIds.includes(addon.id) ? sum + addon.priceMinor : sum, line.priceMinor)
+  }
+
+  // Any change needs a new server price, so the old quote is dropped.
+  function updateLine(key: string, change: Partial<POSLine>) {
+    setQuote(null)
+    setCart((current) => current.map((line) => line.key === key ? { ...line, ...change } : line).filter((line) => line.quantity > 0))
+  }
 
   function addItem(item: MenuItem) {
+    const plain = cart.find((line) => line.id === item.id && line.addonIds.length === 0)
+    if (plain) return updateLine(plain.key, { quantity: plain.quantity + 1 })
     setQuote(null)
-    setCart((current) => {
-      const found = current.find((line) => line.id === item.id)
-      if (found) return current.map((line) => line.id === item.id ? { ...line, quantity: line.quantity + 1 } : line)
-      return [...current, { ...item, quantity: 1 }]
-    })
+    setCart((current) => [...current, { ...item, quantity: 1, key: crypto.randomUUID(), addonIds: [] }])
+  }
+
+  function toggleAddon(line: POSLine, addonId: string) {
+    const addonIds = line.addonIds.includes(addonId) ? line.addonIds.filter((id) => id !== addonId) : [...line.addonIds, addonId]
+    updateLine(line.key, { addonIds })
   }
 
   async function requestQuote() {
@@ -256,7 +286,7 @@ function POSPage({ user }: { user: User }) {
     try {
       const result = await apiFetch<{ quoteId: string; subtotalMinor: number; taxMinor: number; totalMinor: number }>('/api/quotes', user, {
         method: 'POST',
-        body: JSON.stringify({ lines: cart.map((item) => ({ itemId: item.id, quantity: item.quantity })) }),
+        body: JSON.stringify({ lines: cart.map((item) => ({ itemId: item.id, quantity: item.quantity, addonIds: item.addonIds })) }),
       })
       setQuote(result)
     } catch {
@@ -304,14 +334,25 @@ function POSPage({ user }: { user: User }) {
         <aside className="panel glass-panel cart-panel">
           <div className="panel-heading"><div><p className="eyebrow">CURRENT SALE</p><h2>Cart</h2></div><span className="count-badge">{cart.reduce((sum, line) => sum + line.quantity, 0)}</span></div>
           <div className="cart-lines">
-            {cart.map((item) => (
-              <div className="cart-row" key={item.id}>
-                <div><strong>{item.name}</strong><span>{formatMoney(item.priceMinor)}</span></div>
+            {cart.map((line) => (
+              <div className="cart-row" key={line.key}>
+                <div><strong>{line.name}</strong><span>{formatMoney(unitPrice(line))}</span></div>
                 <div className="quantity-control">
-                  <button type="button" onClick={() => setCart((current) => current.map((line) => line.id === item.id ? { ...line, quantity: Math.max(0, line.quantity - 1) } : line).filter((line) => line.quantity > 0))}>−</button>
-                  <span>{item.quantity}</span>
-                  <button type="button" onClick={() => setCart((current) => current.map((line) => line.id === item.id ? { ...line, quantity: line.quantity + 1 } : line))}>+</button>
+                  <button type="button" aria-label={`One less ${line.name}`} onClick={() => updateLine(line.key, { quantity: line.quantity - 1 })}>−</button>
+                  <span>{line.quantity}</span>
+                  <button type="button" aria-label={`One more ${line.name}`} onClick={() => updateLine(line.key, { quantity: line.quantity + 1 })}>+</button>
                 </div>
+                {line.addons.length > 0 && (
+                  <fieldset className="addon-options">
+                    <legend className="sr-only">Add-ons for {line.name}</legend>
+                    {line.addons.map((addon) => (
+                      <label key={addon.id}>
+                        <input type="checkbox" checked={line.addonIds.includes(addon.id)} onChange={() => toggleAddon(line, addon.id)} />
+                        {addon.name} +{formatMoney(addon.priceMinor)}
+                      </label>
+                    ))}
+                  </fieldset>
+                )}
               </div>
             ))}
             {cart.length === 0 && <p className="empty-state">Select menu items to begin.</p>}
@@ -401,7 +442,7 @@ function KDSPage({ user }: { user: User }) {
         {tickets.map((ticket) => (
           <article className="kds-card glass-panel" key={ticket.id}>
             <div className="kds-card-head"><div><p className="eyebrow">{ticket.channel}</p><h2>{ticket.order_number}</h2></div><span className="status-chip">{ticket.status}</span></div>
-            <div className="kds-items">{ticket.items.map((item, index) => <div key={`${item.name}-${index}`}><strong>{item.quantity}×</strong><span>{item.name}</span></div>)}</div>
+            <KitchenItems items={ticket.items} />
             <div className="kds-actions">
               {ticket.status === 'NEW' && <button className="primary-button" onClick={() => void transition(ticket.id, 'ACCEPTED')}>Accept</button>}
               {ticket.status === 'ACCEPTED' && <button className="primary-button" onClick={() => void transition(ticket.id, 'PREPARING')}>Start</button>}
@@ -452,9 +493,7 @@ function CashierKitchenPage({ user }: { user: User }) {
               <div><p className="eyebrow">TABLE {ticket.table_label ?? '—'}</p><h2>{ticket.order_number}</h2></div>
               <span className="status-chip">{ticket.status}</span>
             </div>
-            <div className="kds-items">
-              {ticket.items.map((item, index) => <div key={`${item.name}-${index}`}><strong>{item.quantity}×</strong><span>{item.name}</span></div>)}
-            </div>
+            <KitchenItems items={ticket.items} />
           </article>
         ))}
         {tickets.length === 0 && !message && <article className="panel glass-panel"><p className="empty-state">No kitchen orders.</p></article>}
@@ -494,7 +533,7 @@ function MenuPage({ user, canEdit }: { user: User; canEdit: boolean }) {
             <div className="panel-heading"><div><p className="eyebrow">CATEGORY</p><h2>{category.name}</h2></div></div>
             {category.items.map((item) => (
               <div className="menu-manager-row" key={item.id}>
-                <div><strong>{item.name}</strong>{item.description && <span>{item.description}</span>}<DietMark diet={item.diet} /></div>
+                <div><strong>{item.name}</strong>{item.description && <span>{item.description}</span>}<DietMark diet={item.diet} />{item.addons.length > 0 && <span>Add-ons: {item.addons.map((addon) => `${addon.name} ${formatMoney(addon.priceMinor)}`).join(', ')}</span>}</div>
                 <strong>{formatMoney(item.priceMinor)}</strong>
                 <button className={item.status === 'AVAILABLE' ? 'status-button available' : 'status-button blocked'} type="button" aria-label={`${item.name}: ${menuStatusLabels[item.status] ?? item.status}`} disabled={!canEdit} onClick={() => void toggleItem(item)}>{menuStatusLabels[item.status] ?? item.status}</button>
               </div>

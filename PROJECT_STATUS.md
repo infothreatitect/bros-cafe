@@ -49,7 +49,10 @@
 
 - **M1, S0 tools — done.** `emulators:start`, clearer account-creation errors and `check:roles`, which signs in as all four roles and tests every server address.
 - **M1, S1 menu foundation — done in code.** Veg/non-veg marking (migration 005), menu import from `data/menu.csv`, outlet name and seven tables, updated Menu, POS and Tables screens.
-- Verified on a temporary local PostgreSQL 17, not on Neon: migrations 001-005, 7 database tests, both setup commands (preview, save, repeat, bad file) and 68 of 68 role checks. The Menu, POS and Tables screens were checked in a browser.
+- M1 was verified on a temporary local PostgreSQL 17, not on Neon: migrations 001-005, 7 database tests, both setup commands (preview, save, repeat, bad file) and 68 of 68 role checks. The Menu, POS and Tables screens were checked in a browser.
+- **M2 add-ons — done in code.** Migration 006, `data/addons.csv` (sample list) loaded by `import:menu`, add-on choices in the POS cart, server-checked prices, and add-ons shown to the kitchen.
+- Fixed with M2: saving an order, a payment or a kitchen step failed after migration 004, because the business and outlet were not filled in.
+- M2 was also verified only on the temporary database: 8 database tests, 68 of 68 role checks, and full orders from POS to kitchen and cash.
 - **Still to run on Neon by the owner:** `db:migrate`, `db:migrate:test`, `setup:outlet` and `import:menu`. See `docs/LOCAL_RUN_GUIDE.md`.
 
 ## Not included
@@ -61,8 +64,8 @@
 
 ## Next
 
-- M2 add-ons: needs the real add-on list with prices, and which categories each applies to.
-- Then M3 POS with tables and order numbers, M4 payments and bill, M5 kitchen, M6 daily summary, M7 menu editor, M8 opening-day walkthrough.
+- The final menu and add-on list, when the client provides them.
+- M3 POS with tables and order numbers, then M4 payments and bill, M5 kitchen, M6 daily summary, M7 menu editor, M8 opening-day walkthrough.
 - Confirm the global Platform operator scope before expanding role administration.
 - Complete end-to-end browser test timing for cold-start Functions requests.
 - Continue pricing worker, loyalty ledger, and offline sync implementation.

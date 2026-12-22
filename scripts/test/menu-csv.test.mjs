@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { parseMenuCsv } from "../lib/menu-csv.mjs";
+import { parseAddonsCsv, parseMenuCsv } from "../lib/menu-csv.mjs";
 
 const heading = "category,item,price_inr,notes\n";
 
@@ -50,4 +50,53 @@ test("rejects duplicate items, a wrong heading and an empty menu", () => {
   );
   assert.match(parseMenuCsv("name,price\nTea,20").errors[0], /^Line 1:/);
   assert.match(parseMenuCsv(heading).errors[0], /no menu items/);
+});
+
+const menuItems = [
+  { category: "Burgers", name: "Paneer Burger" },
+  { category: "Sides", name: "Classic Fries" },
+  { category: "Tea", name: "tea" },
+];
+const addonHeading = "addon,price_inr,applies_to\n";
+
+test("the real add-ons file matches the real menu file", () => {
+  const read = (name) => readFileSync(new URL(`../../data/${name}`, import.meta.url), "utf8");
+  const { addons, errors } = parseAddonsCsv(read("addons.csv"), parseMenuCsv(read("menu.csv")).items);
+  assert.deepEqual(errors, []);
+  assert.ok(addons.length > 0);
+});
+
+test("an add-on can cover whole categories and single items", () => {
+  const { addons, errors } = parseAddonsCsv(
+    `${addonHeading}Extra cheese,20.50,burgers; Classic Fries;Burgers;\n`,
+    menuItems,
+  );
+  assert.deepEqual(errors, []);
+  assert.deepEqual(addons, [
+    { name: "Extra cheese", priceMinor: 2050, categories: ["Burgers"], items: ["Classic Fries"] },
+  ]);
+});
+
+for (const [problem, row, message] of [
+  ["an unknown target", "Dip,15,Wings", /"wings" is not a category or item/],
+  ["a target with two meanings", "Dip,15,Tea", /both a category and an item/],
+  ["no target", "Dip,15,", /applies_to is empty/],
+  ["a missing name", ",15,Sides", /add-on name is empty/],
+  ["a price of zero", "Dip,0,Sides", /price "0"/],
+  ["targets separated by commas", "Dip,15,Sides,Burgers", /expected 3 columns/],
+]) {
+  test(`rejects an add-on with ${problem}`, () => {
+    const { errors } = parseAddonsCsv(`${addonHeading}${row}`, menuItems);
+    assert.equal(errors.length, 1);
+    assert.match(errors[0], /^Line 2:/);
+    assert.match(errors[0], message);
+  });
+}
+
+test("rejects a repeated add-on and a wrong heading", () => {
+  assert.match(
+    parseAddonsCsv(`${addonHeading}Dip,15,Sides\nDIP,20,Sides`, menuItems).errors[0],
+    /^Line 3: "DIP" is already on line 2/,
+  );
+  assert.match(parseAddonsCsv("name,price\nDip,15", menuItems).errors[0], /^Line 1:/);
 });

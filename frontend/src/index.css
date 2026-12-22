@@ -302,10 +302,13 @@ h2 { margin-bottom: 0; color: #f6fbfc; font-size: 1.08rem; letter-spacing: -.015
 .menu-manager-row .diet-mark.unmarked, .diet-mark.unmarked { color: #ecb56d; }
 
 .cart-panel { min-height: 34rem; }
-.cart-lines { max-height: 15rem; margin: .75rem 0; overflow-y: auto; }
-.cart-row { display: flex; align-items: center; justify-content: space-between; gap: .5rem; min-height: 4rem; border-bottom: 1px solid rgba(161,214,218,.07); }
+.cart-lines { max-height: 26rem; margin: .75rem 0; padding-right: .75rem; overflow-y: auto; }
+.cart-row { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: .5rem; min-height: 4rem; border-bottom: 1px solid rgba(161,214,218,.07); }
 .cart-row div:first-child { display: grid; gap: .22rem; }
 .cart-row strong { font-size: .78rem; }
+.addon-options { display: flex; flex-wrap: wrap; gap: 0 1rem; width: 100%; margin: 0; padding: 0; border: 0; }
+.addon-options label { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.75rem; color: #dcebee; font-size: .78rem; cursor: pointer; }
+.addon-options input { width: 1.15rem; height: 1.15rem; accent-color: #78f0df; }
 .cart-row span { color: #849da6; font-size: .68rem; }
 .quantity-control { display: grid; grid-template-columns: 1.75rem 1.25rem 1.75rem; align-items: center; text-align: center; }
 .quantity-control button { height: 1.75rem; border: 1px solid rgba(161,214,218,.12); border-radius: .5rem; color: #dcebee; background: rgba(255,255,255,.04); cursor: pointer; }
@@ -327,6 +330,7 @@ h2 { margin-bottom: 0; color: #f6fbfc; font-size: 1.08rem; letter-spacing: -.015
 .kds-card-head { display: flex; align-items: flex-start; justify-content: space-between; }
 .kds-items { display: grid; gap: .45rem; margin: 1.1rem 0; }
 .kds-items div { display: grid; grid-template-columns: 2.2rem 1fr; padding: .55rem; border-radius: .55rem; background: rgba(255,255,255,.025); font-size: .82rem; }
+.kds-items b { display: block; color: #ecb56d; }
 .kds-actions { display: flex; gap: .5rem; }
 .kds-actions .primary-button, .kds-actions .quiet-button { flex: 1; }
 

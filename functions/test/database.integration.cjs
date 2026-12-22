@@ -139,8 +139,9 @@ before(async () => {
     await migrationClient.query(
       `INSERT INTO order_lines (
          id, order_id, menu_item_id, business_id, outlet_id,
-         name_snapshot, quantity, unit_price_minor, line_total_minor
-       ) VALUES ($1, $2, $3, $4, $5, 'H2A Item', 1, 1000, 1000)`,
+         name_snapshot, quantity, unit_price_minor, line_total_minor, modifier_snapshot
+       ) VALUES ($1, $2, $3, $4, $5, 'H2A Item', 1, 1000, 1000,
+                 '[{"name": "Extra cheese", "priceMinor": 2000}]')`,
       [ids.lineA, ids.orderA, ids.itemA, ids.businessA, ids.outletA],
     )
     await migrationClient.query(
@@ -212,7 +213,8 @@ test('cashier kitchen view exposes only approved fields', async () => {
   const result = await runtimeClient.query(
     `SELECT o.order_number, tables.label AS table_label, t.status,
             COALESCE(json_agg(json_build_object(
-              'name', l.name_snapshot, 'quantity', l.quantity
+              'name', l.name_snapshot, 'quantity', l.quantity,
+              'addons', jsonb_path_query_array(l.modifier_snapshot, '$[*].name')
             ) ORDER BY l.id) FILTER (WHERE l.id IS NOT NULL), '[]'::json) AS items
      FROM kitchen_tickets t
      JOIN orders o ON o.id = t.order_id
@@ -232,7 +234,8 @@ test('cashier kitchen view exposes only approved fields', async () => {
     'status',
     'table_label',
   ])
-  assert.deepEqual(Object.keys(result.rows[0].items[0]).sort(), ['name', 'quantity'])
+  assert.deepEqual(Object.keys(result.rows[0].items[0]).sort(), ['addons', 'name', 'quantity'])
+  assert.deepEqual(result.rows[0].items[0].addons, ['Extra cheese'])
 })
 
 test('cash collection response exposes only order id, order number and amount due', async () => {
@@ -333,6 +336,43 @@ test('menu items accept only a known veg marking, or none', async () => {
   await assert.rejects(setDiet('MAYBE'), (error) => error?.code === '23514')
 })
 
+test('an add-on link needs one target from the same outlet, and the app can only read it', async () => {
+  await migrationClient.query('BEGIN')
+  try {
+    const addon = await migrationClient.query(
+      `INSERT INTO menu_modifiers (business_id, outlet_id, name, price_minor)
+       VALUES ($1, $2, 'H2A Add-on', 2000) RETURNING id`,
+      [ids.businessA, ids.outletA],
+    )
+    const link = async (businessId, outletId, categoryId, itemId) => {
+      await migrationClient.query('SAVEPOINT link')
+      try {
+        await migrationClient.query(
+          `INSERT INTO menu_modifier_links (business_id, outlet_id, modifier_id, category_id, item_id)
+           VALUES ($1, $2, $3, $4, $5)`,
+          [businessId, outletId, addon.rows[0].id, categoryId, itemId],
+        )
+        return 'saved'
+      } catch (error) {
+        await migrationClient.query('ROLLBACK TO SAVEPOINT link')
+        return error.code
+      }
+    }
+    assert.equal(await link(ids.businessA, ids.outletA, null, null), '23514')
+    assert.equal(await link(ids.businessA, ids.outletA, ids.categoryA, ids.itemA), '23514')
+    assert.equal(await link(ids.businessB, ids.outletB, null, ids.itemA), '23503')
+    assert.equal(await link(ids.businessA, ids.outletA, null, ids.itemA), 'saved')
+    assert.equal(await link(ids.businessA, ids.outletA, null, ids.itemA), '23505')
+  } finally {
+    await migrationClient.query('ROLLBACK')
+  }
+  await runtimeClient.query('SELECT 1 FROM menu_modifier_links LIMIT 1')
+  await assert.rejects(
+    runtimeClient.query('DELETE FROM menu_modifier_links WHERE false'),
+    (error) => error?.code === '42501',
+  )
+})
+
 test('all migrations apply cleanly on an empty database', async () => {
   const schemaName = `h2a_migration_${randomUUID().replaceAll('-', '')}`
   await migrationClient.query(`CREATE SCHEMA ${quoteIdentifier(schemaName)}`)
@@ -348,6 +388,7 @@ test('all migrations apply cleanly on an empty database', async () => {
       '003_qr_token_scoping.sql',
       '004_tenant_scoping_and_runtime_role.sql',
       '005_menu_item_diet.sql',
+      '006_menu_addons.sql',
     ]) {
       await migrationClient.query(
         readFileSync(join(migrationsDirectory, filename), 'utf8'),

@@ -132,6 +132,13 @@ Menu foundation:
 - An import does not change `SOLD_OUT`, but it does bring back a `PAUSED` item that is in the file. If staff can hide items by hand later (menu editor), that rule must be revisited.
 - The account seed finds the only active outlet instead of looking for the old demo names.
 
+Add-ons and customer ordering:
+
+- `data/addons.csv` is a **sample** list. `applies_to` names categories or items from `menu.csv`, separated by `;`. The same `npm run import:menu` loads both files.
+- `menu_modifiers` holds the shared list and `menu_modifier_links` says where each add-on is offered. `bros_app` can only read them until the menu editor is built.
+- An order line's `unit_price_minor` includes its add-ons. `modifier_snapshot` keeps each add-on's name and price as they were at the time of the order.
+- Customer QR ordering comes after the opening-day basics. Customers pay at the counter, and the kitchen starts only after staff accept the order.
+
 ## Existing implementation notes from the remote baseline
 
 These notes describe code already present in the remote baseline; they do not expand the owner-approved delivery scope above.

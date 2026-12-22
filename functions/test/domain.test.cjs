@@ -3,6 +3,7 @@ const assert = require('node:assert/strict')
 const {
   calculateOutletTaxMinor,
   calculateTaxMinor,
+  chooseAddons,
   isAllowedKitchenTransition,
   isDiet,
 } = require('../lib/domain.js')
@@ -44,6 +45,22 @@ describe('paise tax arithmetic', () => {
       }),
       0,
     )
+  })
+})
+
+describe('choosing add-ons', () => {
+  const cheese = { id: 'cheese', name: 'Extra cheese', priceMinor: 2000 }
+  const dip = { id: 'dip', name: 'Extra dip', priceMinor: 1500 }
+
+  it('returns the offered add-ons that were picked', () => {
+    assert.deepEqual(chooseAddons([cheese, dip], undefined), [])
+    assert.deepEqual(chooseAddons([cheese, dip], ['dip']), [dip])
+  })
+
+  it('rejects add-ons that are not offered, repeated or not a list', () => {
+    for (const ids of [['other'], ['cheese', 'other'], ['cheese', 'cheese'], 'cheese', null, [null]]) {
+      assert.equal(chooseAddons([cheese], ids), null)
+    }
   })
 })
 

@@ -4,7 +4,7 @@ import { onRequest } from 'firebase-functions/v2/https'
 import type { Request, Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { assertRuntimeDatabaseRole, getDatabasePool } from './database'
-import { calculateOutletTaxMinor, isAllowedKitchenTransition, isDiet } from './domain'
+import { calculateOutletTaxMinor, chooseAddons, isAllowedKitchenTransition, isDiet, type Addon } from './domain'
 import {
   authorizeStaffEndpoint,
   isPublicQrRoutesEnabled,
@@ -172,18 +172,25 @@ async function handleMe(req: Request, res: Response, requestId: string) {
   })
 }
 
-async function handleMenu(req: Request, res: Response, requestId: string) {
-  const context = await getAccessContext(req, res, requestId)
-  if (!context) return
+// The add-ons offered on menu item "i", linked to the item or its category.
+const ITEM_ADDONS_SQL = `COALESCE((
+  SELECT json_agg(json_build_object('id', m.id, 'name', m.name, 'priceMinor', m.price_minor) ORDER BY m.name)
+  FROM menu_modifiers m
+  WHERE m.is_active AND m.business_id = i.business_id AND m.outlet_id = i.outlet_id
+    AND EXISTS (SELECT 1 FROM menu_modifier_links l
+                WHERE l.modifier_id = m.id AND (l.item_id = i.id OR l.category_id = i.category_id))
+), '[]'::json) AS addons`
+
+async function loadMenu(businessId: string, outletId: string) {
   const result = await getDatabasePool().query(
     `SELECT c.id AS category_id, c.name AS category_name, c.display_order,
             i.id, i.name, i.description, i.status, i.base_price_minor,
-            i.currency, i.tax_rate_basis_points, i.is_featured, i.diet
+            i.currency, i.tax_rate_basis_points, i.is_featured, i.diet, ${ITEM_ADDONS_SQL}
      FROM menu_categories c
      LEFT JOIN menu_items i ON i.category_id = c.id
      WHERE c.business_id = $1 AND c.outlet_id = $2 AND c.is_active = true
      ORDER BY c.display_order, i.name`,
-    [context.businessId, context.outletId],
+    [businessId, outletId],
   )
 
   const categories = new Map<string, { id: string; name: string; items: unknown[] }>()
@@ -202,11 +209,18 @@ async function handleMenu(req: Request, res: Response, requestId: string) {
         taxRateBasisPoints: row.tax_rate_basis_points,
         featured: row.is_featured,
         diet: row.diet,
+        addons: row.addons,
       })
     }
   }
+  return [...categories.values()]
+}
 
-  res.status(200).json({ categories: [...categories.values()], request_id: requestId })
+async function handleMenu(req: Request, res: Response, requestId: string) {
+  const context = await getAccessContext(req, res, requestId)
+  if (!context) return
+  const categories = await loadMenu(context.businessId, context.outletId)
+  res.status(200).json({ categories, request_id: requestId })
 }
 
 async function handlePublicMenu(res: Response, requestId: string) {
@@ -220,36 +234,8 @@ async function handlePublicMenu(res: Response, requestId: string) {
     res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
     return
   }
-  const result = await getDatabasePool().query(
-    `SELECT c.id AS category_id, c.name AS category_name, c.display_order,
-            i.id, i.name, i.description, i.status, i.base_price_minor,
-            i.currency, i.tax_rate_basis_points, i.is_featured, i.diet
-     FROM menu_categories c
-     LEFT JOIN menu_items i ON i.category_id = c.id
-     WHERE c.business_id = $1 AND c.outlet_id = $2 AND c.is_active = true
-     ORDER BY c.display_order, i.name`,
-    [outlet.rows[0].business_id, outlet.rows[0].outlet_id],
-  )
-  const categories = new Map<string, { id: string; name: string; items: unknown[] }>()
-  for (const row of result.rows) {
-    if (!categories.has(row.category_id)) {
-      categories.set(row.category_id, { id: row.category_id, name: row.category_name, items: [] })
-    }
-    if (row.id) {
-      categories.get(row.category_id)?.items.push({
-        id: row.id,
-        name: row.name,
-        description: row.description,
-        status: row.status,
-        priceMinor: row.base_price_minor,
-        currency: row.currency,
-        taxRateBasisPoints: row.tax_rate_basis_points,
-        featured: row.is_featured,
-        diet: row.diet,
-      })
-    }
-  }
-  res.status(200).json({ categories: [...categories.values()], request_id: requestId })
+  const categories = await loadMenu(outlet.rows[0].business_id, outlet.rows[0].outlet_id)
+  res.status(200).json({ categories, request_id: requestId })
 }
 
 async function handlePublicQuote(req: Request, res: Response, requestId: string) {
@@ -416,7 +402,7 @@ async function handleTableUpdate(req: Request, res: Response, requestId: string,
 async function handleQuote(req: Request, res: Response, requestId: string) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
-  const body = req.body as { tableId?: string; lines?: Array<{ itemId: string; quantity: number }> }
+  const body = req.body as { tableId?: string; lines?: Array<{ itemId: string; quantity: number; addonIds?: unknown }> }
   if (!Array.isArray(body.lines) || body.lines.length === 0) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
     return
@@ -434,9 +420,9 @@ async function handleQuote(req: Request, res: Response, requestId: string) {
 
   const itemIds = body.lines.map((line) => line.itemId)
   const items = await getDatabasePool().query(
-    `SELECT id, name, base_price_minor
-     FROM menu_items
-     WHERE business_id = $1 AND outlet_id = $2 AND status = 'AVAILABLE' AND id = ANY($3::uuid[])`,
+    `SELECT i.id, i.name, i.base_price_minor, ${ITEM_ADDONS_SQL}
+     FROM menu_items i
+     WHERE i.business_id = $1 AND i.outlet_id = $2 AND i.status = 'AVAILABLE' AND i.id = ANY($3::uuid[])`,
     [context.businessId, context.outletId, itemIds],
   )
   const taxSetting = await getDatabasePool().query(
@@ -466,7 +452,13 @@ async function handleQuote(req: Request, res: Response, requestId: string) {
       res.status(404).json({ error: { code: 'ITEM_UNAVAILABLE', request_id: requestId } })
       return
     }
-    const lineSubtotal = item.base_price_minor * line.quantity
+    const addons = chooseAddons(item.addons, line.addonIds)
+    if (!addons) {
+      res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
+      return
+    }
+    const unitPriceMinor = addons.reduce((sum, addon) => sum + addon.priceMinor, item.base_price_minor)
+    const lineSubtotal = unitPriceMinor * line.quantity
     if (!Number.isSafeInteger(lineSubtotal) || subtotal + lineSubtotal > 2_147_483_647) {
       res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
       return
@@ -482,7 +474,7 @@ async function handleQuote(req: Request, res: Response, requestId: string) {
     }
     subtotal += lineSubtotal
     tax += lineTax
-    snapshotLines.push({ itemId: item.id, name: item.name, quantity: line.quantity, unitPriceMinor: item.base_price_minor })
+    snapshotLines.push({ itemId: item.id, name: item.name, quantity: line.quantity, unitPriceMinor, addons })
   }
 
   const quote = await getDatabasePool().query(
@@ -605,18 +597,20 @@ async function handleOrderCreate(req: Request, res: Response, requestId: string)
       [context.businessId, context.outletId, body.tableId ?? null, context.userId, orderNumber, body.channel,
        quoteRow.subtotal_minor, quoteRow.tax_minor, quoteRow.total_minor, body.quoteId, body.idempotencyKey ?? null, body.note?.trim() ?? null],
     )
-    const snapshotLines = quoteRow.snapshot.lines as Array<{ itemId: string; name: string; quantity: number; unitPriceMinor: number }>
+    const snapshotLines = quoteRow.snapshot.lines as Array<{ itemId: string; name: string; quantity: number; unitPriceMinor: number; addons: Addon[] }>
     for (const line of snapshotLines) {
       await client.query(
         `INSERT INTO order_lines
-           (order_id, menu_item_id, name_snapshot, quantity, unit_price_minor, tax_minor, line_total_minor)
-         VALUES ($1, $2, $3, $4, $5, 0, $6)`,
-        [order.rows[0].id, line.itemId, line.name, line.quantity, line.unitPriceMinor, line.unitPriceMinor * line.quantity],
+           (order_id, menu_item_id, name_snapshot, quantity, unit_price_minor, tax_minor, line_total_minor,
+            modifier_snapshot, business_id, outlet_id)
+         VALUES ($1, $2, $3, $4, $5, 0, $6, $7::jsonb, $8, $9)`,
+        [order.rows[0].id, line.itemId, line.name, line.quantity, line.unitPriceMinor, line.unitPriceMinor * line.quantity,
+         JSON.stringify(line.addons), context.businessId, context.outletId],
       )
     }
     await client.query(
-      `INSERT INTO kitchen_tickets (order_id, outlet_id, status) VALUES ($1, $2, 'NEW')`,
-      [order.rows[0].id, context.outletId],
+      `INSERT INTO kitchen_tickets (order_id, business_id, outlet_id, status) VALUES ($1, $2, $3, 'NEW')`,
+      [order.rows[0].id, context.businessId, context.outletId],
     )
     await client.query(`UPDATE price_quotes SET status = 'CONFIRMED' WHERE id = $1`, [body.quoteId])
     await client.query('COMMIT')
@@ -665,9 +659,10 @@ async function handleTender(req: Request, res: Response, requestId: string, orde
     }
     await client.query(
       `INSERT INTO payment_allocations
-         (order_id, tender_type, amount_minor, external_reference, actor_user_id, idempotency_key)
-       VALUES ($1, $2, $3, $4, $5, $6)`,
-      [orderId, body.tenderType, body.amountMinor, body.externalReference ?? null, context.userId, body.idempotencyKey],
+         (order_id, tender_type, amount_minor, external_reference, actor_user_id, idempotency_key, business_id, outlet_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [orderId, body.tenderType, body.amountMinor, body.externalReference ?? null, context.userId, body.idempotencyKey,
+       context.businessId, context.outletId],
     )
     if (nextTotal === order.rows[0].total_minor) {
       await client.query(
@@ -694,7 +689,8 @@ async function handleKds(req: Request, res: Response, requestId: string) {
     const result = await getDatabasePool().query(
       `SELECT o.order_number, tables.label AS table_label, t.status,
               COALESCE(json_agg(json_build_object(
-                'name', l.name_snapshot, 'quantity', l.quantity
+                'name', l.name_snapshot, 'quantity', l.quantity,
+                'addons', jsonb_path_query_array(l.modifier_snapshot, '$[*].name')
               ) ORDER BY l.id) FILTER (WHERE l.id IS NOT NULL), '[]'::json) AS items
        FROM kitchen_tickets t
        JOIN orders o ON o.id = t.order_id
@@ -713,7 +709,8 @@ async function handleKds(req: Request, res: Response, requestId: string) {
     `SELECT t.id, t.status, t.station_name, t.created_at,
             o.order_number, o.channel, o.table_id, o.note, o.payment_status,
             COALESCE(json_agg(json_build_object(
-              'name', l.name_snapshot, 'quantity', l.quantity
+              'name', l.name_snapshot, 'quantity', l.quantity,
+              'addons', jsonb_path_query_array(l.modifier_snapshot, '$[*].name')
             ) ORDER BY l.id) FILTER (WHERE l.id IS NOT NULL), '[]'::json) AS items
      FROM kitchen_tickets t
      JOIN orders o ON o.id = t.order_id
@@ -760,9 +757,9 @@ async function handleKdsTransition(req: Request, res: Response, requestId: strin
       [ticketId, body.status, context.outletId],
     )
     await client.query(
-      `INSERT INTO kitchen_events (ticket_id, from_status, to_status, actor_user_id, request_id)
-       VALUES ($1, $2, $3, $4, $5)`,
-      [ticketId, ticket.rows[0].status, body.status, context.userId, requestId],
+      `INSERT INTO kitchen_events (ticket_id, from_status, to_status, actor_user_id, request_id, business_id, outlet_id)
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+      [ticketId, ticket.rows[0].status, body.status, context.userId, requestId, context.businessId, context.outletId],
     )
     await client.query(
       `UPDATE orders SET kitchen_status = $2, updated_at = now()

@@ -2,6 +2,16 @@ export function isDiet(value: unknown): value is 'VEG' | 'NON_VEG' {
   return value === 'VEG' || value === 'NON_VEG'
 }
 
+export interface Addon { id: string; name: string; priceMinor: number }
+
+// Returns null when an add-on is repeated or is not offered on this item.
+export function chooseAddons(offered: Addon[], ids: unknown): Addon[] | null {
+  if (ids === undefined) return []
+  if (!Array.isArray(ids) || new Set(ids).size !== ids.length) return null
+  const chosen = offered.filter((addon) => ids.includes(addon.id))
+  return chosen.length === ids.length ? chosen : null
+}
+
 const kitchenTransitions: Record<string, readonly string[]> = {
   NEW: ['ACCEPTED', 'CANCELLED'],
   ACCEPTED: ['PREPARING', 'CANCELLED'],

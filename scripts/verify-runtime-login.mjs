@@ -67,6 +67,7 @@ const requiredPrivileges = [
   ["public.memberships", "SELECT"],
   ["public.menu_categories", "SELECT"],
   ["public.menu_modifiers", "SELECT"],
+  ["public.menu_modifier_links", "SELECT"],
   ["public.menu_items", "SELECT"],
   ["public.menu_items", "INSERT"],
   ["public.menu_items", "UPDATE"],

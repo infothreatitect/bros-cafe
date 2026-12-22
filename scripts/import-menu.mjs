@@ -1,14 +1,14 @@
 import { readFileSync } from "node:fs";
-import { parseMenuCsv } from "./lib/menu-csv.mjs";
+import { parseAddonsCsv, parseMenuCsv } from "./lib/menu-csv.mjs";
 import { runOutletChange } from "./lib/outlet-change.mjs";
 
 const rupees = (minor) => `₹${(minor / 100).toFixed(minor % 100 === 0 ? 0 : 2)}`;
 const dietNames = { VEG: "veg", NON_VEG: "non-veg" };
 const dietName = (diet) => dietNames[diet] ?? "not marked";
 
-// Makes the outlet's menu match data/menu.csv. Nothing is deleted, because old
+// Makes the outlet's menu match data/menu.csv and data/addons.csv. Nothing is deleted, because old
 // orders point at old items: anything missing from the file is hidden instead.
-async function importMenu(client, { business_id: businessId, outlet_id: outletId }, items) {
+async function importMenu(client, { business_id: businessId, outlet_id: outletId }, items, addons) {
   const changes = [];
   const scope = [businessId, outletId];
 
@@ -100,21 +100,82 @@ async function importMenu(client, { business_id: businessId, outlet_id: outletId
     );
     changes.push(`Hide ${row.name} (not in the file)`);
   }
+  await importAddons(client, scope, addons, changes);
   return changes;
 }
 
-let menu;
-try {
-  menu = parseMenuCsv(readFileSync(new URL("../data/menu.csv", import.meta.url), "utf8"));
-} catch {
-  menu = { errors: ["Could not read data/menu.csv."] };
+async function importAddons(client, scope, addons, changes) {
+  const existing = await client.query(
+    `SELECT m.id, m.name, m.price_minor, m.is_active,
+            ARRAY(SELECT COALESCE(c.name, i.name)
+                  FROM menu_modifier_links l
+                  LEFT JOIN menu_categories c ON c.id = l.category_id
+                  LEFT JOIN menu_items i ON i.id = l.item_id
+                  WHERE l.modifier_id = m.id) AS targets
+     FROM menu_modifiers m WHERE m.business_id = $1 AND m.outlet_id = $2`,
+    scope,
+  );
+  const remaining = new Map(existing.rows.map((row) => [row.name.toLowerCase(), row]));
+  for (const addon of addons) {
+    const targets = [...addon.categories, ...addon.items];
+    const before = remaining.get(addon.name.toLowerCase());
+    remaining.delete(addon.name.toLowerCase());
+    if (before?.is_active && before.name === addon.name && before.price_minor === addon.priceMinor
+        && before.targets.sort().join(";") === [...targets].sort().join(";")) continue;
+
+    const saved = before
+      ? await client.query(
+        `UPDATE menu_modifiers SET name = $2, price_minor = $3, is_active = true
+         WHERE id = $1 RETURNING id`,
+        [before.id, addon.name, addon.priceMinor],
+      )
+      : await client.query(
+        `INSERT INTO menu_modifiers (business_id, outlet_id, name, price_minor)
+         VALUES ($1, $2, $3, $4) RETURNING id`,
+        [...scope, addon.name, addon.priceMinor],
+      );
+    const id = saved.rows[0].id;
+    // Links can be replaced freely: an order keeps its own copy of its add-ons.
+    await client.query("DELETE FROM menu_modifier_links WHERE modifier_id = $1", [id]);
+    await client.query(
+      `INSERT INTO menu_modifier_links (business_id, outlet_id, modifier_id, category_id, item_id)
+       SELECT business_id, outlet_id, $3::uuid, id, NULL FROM menu_categories
+       WHERE business_id = $1 AND outlet_id = $2 AND name = ANY($4::text[])
+       UNION ALL
+       SELECT business_id, outlet_id, $3::uuid, NULL, id FROM menu_items
+       WHERE business_id = $1 AND outlet_id = $2 AND name = ANY($5::text[])`,
+      [...scope, id, addon.categories, addon.items],
+    );
+    changes.push(`${before ? "Update" : "Add"} add-on ${addon.name}, ${rupees(addon.priceMinor)}, for ${targets.join(", ")}`);
+  }
+  for (const row of remaining.values()) {
+    if (!row.is_active) continue;
+    await client.query("UPDATE menu_modifiers SET is_active = false WHERE id = $1", [row.id]);
+    changes.push(`Hide add-on ${row.name} (not in the file)`);
+  }
 }
-if (menu.errors.length > 0) {
-  for (const error of menu.errors) console.error(error);
-  console.error("Nothing was saved. Fix data/menu.csv and try again.");
+
+function readData(name, parse) {
+  let text;
+  try {
+    text = readFileSync(new URL(`../data/${name}`, import.meta.url), "utf8");
+  } catch {
+    return { errors: [`Could not read data/${name}.`] };
+  }
+  const result = parse(text);
+  return { ...result, errors: result.errors.map((error) => `data/${name}: ${error}`) };
+}
+
+const menu = readData("menu.csv", parseMenuCsv);
+const extras = menu.errors.length > 0
+  ? menu
+  : readData("addons.csv", (text) => parseAddonsCsv(text, menu.items));
+if (extras.errors.length > 0) {
+  for (const error of extras.errors) console.error(error);
+  console.error("Nothing was saved. Fix the file and try again.");
   process.exitCode = 1;
 } else {
   await runOutletChange("menu.imported", (client, outlet) =>
-    importMenu(client, outlet, menu.items),
+    importMenu(client, outlet, menu.items, extras.addons),
   );
 }
