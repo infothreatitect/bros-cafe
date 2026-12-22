@@ -12,6 +12,11 @@ export function chooseAddons(offered: Addon[], ids: unknown): Addon[] | null {
   return chosen.length === ids.length ? chosen : null
 }
 
+// Dine-in needs a table, takeaway must not have one.
+export function isOrderPlace(channel: unknown, tableId: unknown) {
+  return channel === 'DINE_IN' ? typeof tableId === 'string' && tableId !== '' : channel === 'TAKEAWAY' && tableId === undefined
+}
+
 const kitchenTransitions: Record<string, readonly string[]> = {
   NEW: ['ACCEPTED', 'CANCELLED'],
   ACCEPTED: ['PREPARING', 'CANCELLED'],

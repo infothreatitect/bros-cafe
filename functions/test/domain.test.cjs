@@ -6,6 +6,7 @@ const {
   chooseAddons,
   isAllowedKitchenTransition,
   isDiet,
+  isOrderPlace,
 } = require('../lib/domain.js')
 
 describe('kitchen ticket transitions', () => {
@@ -45,6 +46,19 @@ describe('paise tax arithmetic', () => {
       }),
       0,
     )
+  })
+})
+
+describe('where an order is for', () => {
+  it('needs a table for dine-in and none for takeaway', () => {
+    assert.equal(isOrderPlace('DINE_IN', 'table-1'), true)
+    assert.equal(isOrderPlace('TAKEAWAY', undefined), true)
+    assert.equal(isOrderPlace('DINE_IN', undefined), false)
+    assert.equal(isOrderPlace('DINE_IN', ''), false)
+    assert.equal(isOrderPlace('DINE_IN', ['table-1']), false)
+    assert.equal(isOrderPlace('TAKEAWAY', 'table-1'), false)
+    assert.equal(isOrderPlace('COUNTER', undefined), false)
+    assert.equal(isOrderPlace(undefined, 'table-1'), false)
   })
 })
 

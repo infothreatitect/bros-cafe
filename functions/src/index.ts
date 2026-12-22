@@ -4,7 +4,7 @@ import { onRequest } from 'firebase-functions/v2/https'
 import type { Request, Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { assertRuntimeDatabaseRole, getDatabasePool } from './database'
-import { calculateOutletTaxMinor, chooseAddons, isAllowedKitchenTransition, isDiet, type Addon } from './domain'
+import { calculateOutletTaxMinor, chooseAddons, isAllowedKitchenTransition, isDiet, isOrderPlace, type Addon } from './domain'
 import {
   authorizeStaffEndpoint,
   isPublicQrRoutesEnabled,
@@ -499,11 +499,11 @@ async function handleOrders(req: Request, res: Response, requestId: string) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
   const result = await getDatabasePool().query(
-    `SELECT id, business_id, outlet_id, order_number, channel, order_status, payment_status, kitchen_status,
-            total_minor, created_at
-     FROM orders
-     WHERE business_id = $1 AND outlet_id = $2
-     ORDER BY created_at DESC LIMIT 100`,
+    `SELECT o.id, o.business_id, o.outlet_id, o.order_number, o.business_day::text, tables.label AS table_label,
+            o.order_status, o.payment_status, o.kitchen_status, o.total_minor, o.created_at
+     FROM orders o LEFT JOIN tables ON tables.id = o.table_id
+     WHERE o.business_id = $1 AND o.outlet_id = $2
+     ORDER BY o.created_at DESC LIMIT 100`,
     [context.businessId, context.outletId],
   )
   const orders = result.rows
@@ -516,9 +516,10 @@ async function handleCashCollection(req: Request, res: Response, requestId: stri
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
   const result = await getDatabasePool().query(
-    `SELECT o.id, o.order_number,
+    `SELECT o.id, o.order_number, o.business_day::text, tables.label AS table_label,
             GREATEST(o.total_minor - settled.amount_minor, 0)::integer AS amount_due_minor
      FROM orders o
+     LEFT JOIN tables ON tables.id = o.table_id
      CROSS JOIN LATERAL (
        SELECT COALESCE(SUM(p.amount_minor) FILTER (WHERE p.allocation_state = 'SETTLED'), 0) AS amount_minor
        FROM payment_allocations p
@@ -537,8 +538,8 @@ async function handleCashCollection(req: Request, res: Response, requestId: stri
 async function handleOrderCreate(req: Request, res: Response, requestId: string) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
-  const body = req.body as { quoteId?: string; channel?: string; tableId?: string; note?: string; idempotencyKey?: string }
-  if (!body.quoteId || !body.channel || !['COUNTER', 'TAKEAWAY', 'DINE_IN_QR'].includes(body.channel)) {
+  const body = req.body as { quoteId?: string; channel?: string; tableId?: string; note?: string }
+  if (!body.quoteId || !isOrderPlace(body.channel, body.tableId)) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
     return
   }
@@ -547,31 +548,11 @@ async function handleOrderCreate(req: Request, res: Response, requestId: string)
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
-    if (body.tableId) {
-      const table = await client.query(
-        `SELECT id FROM tables WHERE id = $1 AND business_id = $2 AND outlet_id = $3`,
-        [body.tableId, context.businessId, context.outletId],
-      )
-      if (table.rowCount === 0) {
-        await client.query('ROLLBACK')
-        res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
-        return
-      }
-    }
-    if (body.idempotencyKey) {
-      const duplicate = await client.query(
-        `SELECT id, order_number FROM orders WHERE business_id = $1 AND idempotency_key = $2`,
-        [context.businessId, body.idempotencyKey],
-      )
-      if ((duplicate.rowCount ?? 0) > 0) {
-        await client.query('ROLLBACK')
-        res.status(200).json({ id: duplicate.rows[0].id, orderNumber: duplicate.rows[0].order_number, duplicate: true, request_id: requestId })
-        return
-      }
-    }
+    // The lock makes a double tap wait here, so one quote can become only one order.
     const quote = await client.query(
       `SELECT id, snapshot, subtotal_minor, tax_minor, total_minor, expires_at, status
-       FROM price_quotes WHERE id = $1 AND business_id = $2 AND outlet_id = $3`,
+       FROM price_quotes WHERE id = $1 AND business_id = $2 AND outlet_id = $3
+       FOR UPDATE`,
       [body.quoteId, context.businessId, context.outletId],
     )
     if (quote.rowCount === 0) {
@@ -580,22 +561,48 @@ async function handleOrderCreate(req: Request, res: Response, requestId: string)
       return
     }
     const quoteRow = quote.rows[0]
+    if (quoteRow.status === 'CONFIRMED') {
+      const placed = await client.query(
+        `SELECT o.id, o.order_number, tables.label AS table_label
+         FROM orders o LEFT JOIN tables ON tables.id = o.table_id
+         WHERE o.price_quote_id = $1 AND o.business_id = $2 AND o.outlet_id = $3`,
+        [body.quoteId, context.businessId, context.outletId],
+      )
+      await client.query('ROLLBACK')
+      res.status(200).json({ id: placed.rows[0].id, orderNumber: placed.rows[0].order_number, tableLabel: placed.rows[0].table_label, duplicate: true, request_id: requestId })
+      return
+    }
     if (quoteRow.status !== 'ACTIVE' || new Date(quoteRow.expires_at).getTime() <= Date.now()) {
       await client.query('ROLLBACK')
       res.status(409).json({ error: { code: 'QUOTE_EXPIRED', request_id: requestId } })
       return
     }
-    const orderNumber = `FX-${Date.now().toString().slice(-8)}`
+    let tableLabel: string | null = null
+    if (body.tableId) {
+      const table = await client.query(
+        `UPDATE tables SET status = 'OCCUPIED'
+         WHERE id = $1 AND business_id = $2 AND outlet_id = $3 AND status <> 'OUT_OF_SERVICE'
+         RETURNING label`,
+        [body.tableId, context.businessId, context.outletId],
+      )
+      if (table.rowCount === 0) {
+        await client.query('ROLLBACK')
+        res.status(409).json({ error: { code: 'TABLE_UNAVAILABLE', request_id: requestId } })
+        return
+      }
+      tableLabel = table.rows[0].label
+    }
     const order = await client.query(
       `INSERT INTO orders
-         (business_id, outlet_id, table_id, created_by_user_id, order_number, channel,
+         (business_id, outlet_id, table_id, created_by_user_id, business_day, order_number, channel,
           order_status, payment_status, kitchen_status, subtotal_minor, tax_minor, total_minor,
-          price_quote_id, idempotency_key, note)
-       VALUES ($1, $2, $3, $4, $5, $6, 'PLACED', 'UNPAID', 'NEW',
-               $7, $8, $9, $10, $11, $12)
+          price_quote_id, note)
+       SELECT $1, $2, $3, $4, next.business_day, next.order_number, $5, 'PLACED', 'UNPAID', 'NEW',
+              $6, $7, $8, $9, $10
+       FROM next_order_number($1, $2) AS next
        RETURNING id, order_number`,
-      [context.businessId, context.outletId, body.tableId ?? null, context.userId, orderNumber, body.channel,
-       quoteRow.subtotal_minor, quoteRow.tax_minor, quoteRow.total_minor, body.quoteId, body.idempotencyKey ?? null, body.note?.trim() ?? null],
+      [context.businessId, context.outletId, body.tableId ?? null, context.userId, body.channel,
+       quoteRow.subtotal_minor, quoteRow.tax_minor, quoteRow.total_minor, body.quoteId, body.note?.trim() ?? null],
     )
     const snapshotLines = quoteRow.snapshot.lines as Array<{ itemId: string; name: string; quantity: number; unitPriceMinor: number; addons: Addon[] }>
     for (const line of snapshotLines) {
@@ -615,7 +622,7 @@ async function handleOrderCreate(req: Request, res: Response, requestId: string)
     await client.query(`UPDATE price_quotes SET status = 'CONFIRMED' WHERE id = $1`, [body.quoteId])
     await client.query('COMMIT')
     await audit(context, requestId, 'order.created', 'order', order.rows[0].id)
-    res.status(201).json({ id: order.rows[0].id, orderNumber: order.rows[0].order_number, request_id: requestId })
+    res.status(201).json({ id: order.rows[0].id, orderNumber: order.rows[0].order_number, tableLabel, request_id: requestId })
   } catch {
     await client.query('ROLLBACK')
     res.status(503).json({ error: { code: 'SERVER_UNAVAILABLE', request_id: requestId } })
@@ -698,6 +705,7 @@ async function handleKds(req: Request, res: Response, requestId: string) {
          AND tables.business_id = o.business_id AND tables.outlet_id = o.outlet_id
        LEFT JOIN order_lines l ON l.order_id = o.id
        WHERE t.outlet_id = $1 AND o.business_id = $2 AND o.outlet_id = $1
+         AND o.business_day = outlet_business_day($1)
        GROUP BY t.id, o.order_number, tables.label
        ORDER BY t.created_at DESC`,
       [context.outletId, context.businessId],
@@ -707,16 +715,18 @@ async function handleKds(req: Request, res: Response, requestId: string) {
   }
   const result = await getDatabasePool().query(
     `SELECT t.id, t.status, t.station_name, t.created_at,
-            o.order_number, o.channel, o.table_id, o.note, o.payment_status,
+            o.order_number, tables.label AS table_label, o.note, o.payment_status,
             COALESCE(json_agg(json_build_object(
               'name', l.name_snapshot, 'quantity', l.quantity,
               'addons', jsonb_path_query_array(l.modifier_snapshot, '$[*].name')
             ) ORDER BY l.id) FILTER (WHERE l.id IS NOT NULL), '[]'::json) AS items
      FROM kitchen_tickets t
      JOIN orders o ON o.id = t.order_id
+     LEFT JOIN tables ON tables.id = o.table_id
      LEFT JOIN order_lines l ON l.order_id = o.id
      WHERE t.outlet_id = $1 AND o.business_id = $2 AND o.outlet_id = $1
-     GROUP BY t.id, o.order_number, o.channel, o.table_id, o.note, o.payment_status
+       AND o.business_day = outlet_business_day($1)
+     GROUP BY t.id, o.order_number, tables.label, o.note, o.payment_status
      ORDER BY t.created_at DESC`,
     [context.outletId, context.businessId],
   )

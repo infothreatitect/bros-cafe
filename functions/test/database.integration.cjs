@@ -131,7 +131,7 @@ before(async () => {
          id, business_id, outlet_id, table_id, business_day, order_number, channel,
          subtotal_minor, tax_minor, total_minor
        ) VALUES
-         ($1, $2, $3, $4, '2026-01-01', 'H2A-A', 'DINE_IN', 1000, 0, 1000),
+         ($1, $2, $3, $4, outlet_business_day($3), 'H2A-A', 'DINE_IN', 1000, 0, 1000),
          ($5, $6, $7, $8, '2026-01-01', 'H2A-B', 'DINE_IN', 1000, 0, 1000)`,
       [ids.orderA, ids.businessA, ids.outletA, ids.tableA,
        ids.orderB, ids.businessB, ids.outletB, ids.tableB],
@@ -223,6 +223,7 @@ test('cashier kitchen view exposes only approved fields', async () => {
        AND tables.business_id = o.business_id AND tables.outlet_id = o.outlet_id
      LEFT JOIN order_lines l ON l.order_id = o.id
      WHERE t.outlet_id = $1 AND o.business_id = $2 AND o.outlet_id = $1
+       AND o.business_day = outlet_business_day($1)
      GROUP BY t.id, o.order_number, tables.label
      ORDER BY t.created_at DESC`,
     [ids.outletA, ids.businessA],
@@ -239,11 +240,12 @@ test('cashier kitchen view exposes only approved fields', async () => {
   assert.deepEqual(result.rows[0].items[0].addons, ['Extra cheese'])
 })
 
-test('cash collection response exposes only order id, order number and amount due', async () => {
+test('cash collection response exposes only the order, its day and table, and the amount due', async () => {
   const result = await runtimeClient.query(
-    `SELECT o.id, o.order_number,
+    `SELECT o.id, o.order_number, o.business_day::text, tables.label AS table_label,
             GREATEST(o.total_minor - settled.amount_minor, 0)::integer AS amount_due_minor
      FROM orders o
+     LEFT JOIN tables ON tables.id = o.table_id
      CROSS JOIN LATERAL (
        SELECT COALESCE(SUM(p.amount_minor) FILTER (WHERE p.allocation_state = 'SETTLED'), 0) AS amount_minor
        FROM payment_allocations p
@@ -260,8 +262,10 @@ test('cash collection response exposes only order id, order number and amount du
   assert.equal(result.rowCount, 1)
   assert.deepEqual(Object.keys(result.rows[0]).sort(), [
     'amount_due_minor',
+    'business_day',
     'id',
     'order_number',
+    'table_label',
   ])
   assert.equal(result.rows[0].amount_due_minor, 800)
 })
