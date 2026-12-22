@@ -139,6 +139,14 @@ Add-ons and customer ordering:
 - An order line's `unit_price_minor` includes its add-ons. `modifier_snapshot` keeps each add-on's name and price as they were at the time of the order.
 - Customer QR ordering comes after the opening-day basics. Customers pay at the counter, and the kitchen starts only after staff accept the order.
 
+Tables and order numbers:
+
+- The café day starts at `outlets.day_starts_at` (4 AM). `outlet_business_day()` works it out, and the daily summary should use it too.
+- `next_order_number()` locks one counter row per outlet and day, so numbers cannot repeat and a failed order leaves no gap.
+- One price quote becomes at most one order. Sending the same quote again returns the order already saved.
+- Kitchen screens show only the current café day, because numbers repeat on other days. An order still open at 4 AM leaves the kitchen screen but stays in Orders.
+- `npm run db:migrate` always uses the project's `.env`, even with `node --env-file`. Try a new migration in a separate copy of the project first.
+
 ## Existing implementation notes from the remote baseline
 
 These notes describe code already present in the remote baseline; they do not expand the owner-approved delivery scope above.

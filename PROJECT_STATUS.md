@@ -53,7 +53,9 @@
 - **M2 add-ons — done in code.** Migration 006, `data/addons.csv` (sample list) loaded by `import:menu`, add-on choices in the POS cart, server-checked prices, and add-ons shown to the kitchen.
 - Fixed with M2: saving an order, a payment or a kitchen step failed after migration 004, because the business and outlet were not filled in.
 - M2 was also verified only on the temporary database: 8 database tests, 68 of 68 role checks, and full orders from POS to kitchen and cash.
-- **Applied on Neon on 2026-12-23:** migrations 005 and 006 on the development and test branches; café name, outlet name, seven tables, sample menu and add-ons on development. 8 database tests and 68 of 68 role checks pass there. No order has been placed on Neon yet.
+- **Applied on Neon on 2026-12-23:** migrations 005 and 006 on the development and test branches; café name, outlet name, seven tables, sample menu and add-ons on development. 8 database tests and 68 of 68 role checks pass there.
+- **M3 tables and order numbers — done.** The POS asks for a table or takeaway, the table is marked busy, and orders get daily numbers such as `#001` (migration 007, on both Neon branches). Kitchen, order and payment screens show the table.
+- M3 checks: 12 database tests and 68 of 68 role checks on Neon, one test order (`#001`, takeaway) on development, and browser checks for double taps, lost replies, price changes and tables out of service on the temporary database.
 
 ## Not included
 
@@ -64,8 +66,9 @@
 
 ## Next
 
+- The Overview page stays empty for cashiers and kitchen staff, because it also asks for sales figures they may not see. Fix with M6.
 - The final menu and add-on list, when the client provides them.
-- M3 POS with tables and order numbers, then M4 payments and bill, M5 kitchen, M6 daily summary, M7 menu editor, M8 opening-day walkthrough.
+- M4 payments and bill, then M5 kitchen, M6 daily summary, M7 menu editor, M8 opening-day walkthrough.
 - Confirm the global Platform operator scope before expanding role administration.
 - Complete end-to-end browser test timing for cold-start Functions requests.
 - Continue pricing worker, loyalty ledger, and offline sync implementation.

@@ -289,8 +289,8 @@ function POSPage({ user }: { user: User }) {
   const loadTables = useCallback(() => apiFetch<{ tables: TableRow[] }>('/api/tables', user)
     .then((data) => setTables(data.tables.filter((table) => table.status !== 'OUT_OF_SERVICE')))
     .catch(() => setMessage('Could not load the tables.')), [user])
-  // Runs again after each choice and each order, so "Busy" stays current.
-  useEffect(() => { void loadTables() }, [loadTables, place])
+  // Runs each time Table is chosen, so "Busy" stays current.
+  useEffect(() => { if (place === 'DINE_IN') void loadTables() }, [loadTables, place])
 
   const allItems = categories.flatMap((category) => category.items)
   const cartSubtotal = cart.reduce((sum, line) => sum + unitPrice(line) * line.quantity, 0)
@@ -347,17 +347,17 @@ function POSPage({ user }: { user: User }) {
       setPlace('')
       setTableId('')
     } catch (error) {
-      // Without a clear refusal the order may have been saved. Keeping the quote makes a retry safe.
+      // An earlier press may have saved the order. Keeping the quote until it expires makes a retry safe.
       if (!(error instanceof ApiError) || error.status >= 500) {
-        setMessage('No answer from the server. Press Place order again. It will not be sent twice.')
+        setMessage('No answer from the server. Press Place order again before changing the cart, so it is not sent twice.')
         return
       }
-      setQuote(null)
       if (error.code === 'TABLE_UNAVAILABLE') {
         setTableId('')
         void loadTables()
         setMessage('That table is out of service. Choose another one.')
       } else if (error.code === 'QUOTE_EXPIRED') {
+        setQuote(null)
         setMessage('The price check ran out. Press Place order again.')
       } else {
         setMessage('The order was not accepted. An item may be sold out. Remove it and try again.')

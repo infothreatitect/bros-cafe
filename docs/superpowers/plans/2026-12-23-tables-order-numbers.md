@@ -30,28 +30,28 @@
 
 **Produces:** `outlet_business_day(outlet uuid, moment timestamptz DEFAULT now()) RETURNS date`; `next_order_number(business uuid, outlet uuid) RETURNS TABLE (business_day date, order_number text)`; `orders.business_day date NOT NULL`; `outlets.day_starts_at time DEFAULT '04:00'`; channel `DINE_IN`.
 
-- [ ] Failing tests: 03:59 and 04:00 IST fall on different days; ten numbers taken at once are #001 to #010; after 999 comes #1000; a rolled-back order leaves no gap; dine-in without a table and takeaway with one are rejected (23514); the same number twice in a day is rejected (23505).
-- [ ] Run `test:db`, see them fail, write the migration, see them pass.
+- [x] Failing tests: 03:59 and 04:00 IST fall on different days; ten numbers taken at once are #001 to #010; after 999 comes #1000; a rolled-back order leaves no gap; dine-in without a table and takeaway with one are rejected (23514); the same number twice in a day is rejected (23505).
+- [x] Run `test:db`, see them fail, write the migration, see them pass.
 
 ### Task 2: Server
 
 **Files:** modify `functions/src/index.ts`, `functions/src/domain.ts`; test `functions/test/domain.test.cjs` and a live run.
 
-**Consumes:** the two SQL functions. **Produces:** `POST /orders {quoteId, channel: 'DINE_IN'|'TAKEAWAY', tableId?, idempotencyKey}`; `table_label` and `business_day` on `/orders` and `/cash-collection`; `table_label` on `/kds/tickets`.
+**Consumes:** the two SQL functions. **Produces:** `POST /orders {quoteId, channel: 'DINE_IN'|'TAKEAWAY', tableId?}`; `table_label` and `business_day` on `/orders` and `/cash-collection`; `table_label` on `/kds/tickets`.
 
-- [ ] Failing test for `isOrderPlace(channel, tableId): boolean`.
-- [ ] Lock the quote first, then look for the same `idempotencyKey`, then check expiry, then mark the table busy (409 `TABLE_UNAVAILABLE`).
-- [ ] Live: ten orders at once, the same order sent twice at once, wrong table, table out of service.
+- [x] Failing test for `isOrderPlace(channel, tableId): boolean`.
+- [x] Lock the quote first, then return the order if this quote already has one, then check expiry, then mark the table busy (409 `TABLE_UNAVAILABLE`).
+- [x] Live: ten orders at once, the same order sent twice at once, wrong table, table out of service.
 
 ### Task 3: Screens
 
 **Files:** modify `frontend/src/App.tsx`, `frontend/src/index.css`.
 
-- [ ] Native radio buttons for Table or Takeaway, then the tables. One "Place order" button, disabled until a place is chosen.
-- [ ] `idempotencyKey` is the quote id. Keep the quote after a lost reply; drop it after a refusal.
-- [ ] Show the place on the overview, orders, payments and both kitchen screens, and the day on order and cash lists.
-- [ ] Check in a browser at phone and laptop sizes, with the keyboard, and with a changed price.
+- [x] Native radio buttons for Table or Takeaway, then the tables. One "Place order" button, which says what is missing when no place is chosen.
+- [x] The quote id makes a retry safe. Keep the quote until it expires or the cart changes.
+- [x] Show the place on the overview, orders, payments and both kitchen screens, and the day on order and cash lists.
+- [x] Check in a browser at phone and laptop sizes, with the keyboard, and with a changed price.
 
 ### Task 4: Finish
 
-- [ ] All tests, lint, builds, role check, code review, notes, upload, then migrate Neon test and development.
+- [x] All tests, lint, builds, role check, code review, notes, upload, then migrate Neon test and development.
