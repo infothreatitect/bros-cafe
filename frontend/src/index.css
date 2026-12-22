@@ -309,6 +309,12 @@ h2 { margin-bottom: 0; color: #f6fbfc; font-size: 1.08rem; letter-spacing: -.015
 .addon-options { display: flex; flex-wrap: wrap; gap: 0 1rem; width: 100%; margin: 0; padding: 0; border: 0; }
 .addon-options label { display: inline-flex; align-items: center; gap: .5rem; min-height: 2.75rem; color: #dcebee; font-size: .78rem; cursor: pointer; }
 .addon-options input { width: 1.15rem; height: 1.15rem; accent-color: #78f0df; }
+.place-options { display: grid; grid-template-columns: repeat(auto-fit, minmax(7.5rem, 1fr)); gap: .5rem; min-width: 0; margin: 0 0 .75rem; padding: 0; border: 0; }
+.place-options legend { margin-bottom: .4rem; color: #91a7b2; font-size: .78rem; }
+.place-options label { display: flex; align-items: center; gap: .5rem; min-height: 2.75rem; padding: .3rem .65rem; border: 1px solid rgba(155,203,211,.16); border-radius: .65rem; color: #dcebee; background: rgba(4,12,17,.72); font-size: .82rem; cursor: pointer; }
+.place-options label:has(input:checked) { border-color: #78f0df; background: rgba(78,206,188,.12); }
+.place-options input { flex: none; width: 1.15rem; height: 1.15rem; margin: 0; accent-color: #78f0df; }
+.place-options small { display: block; color: #ecb56d; font-size: .72rem; }
 .cart-row span { color: #849da6; font-size: .68rem; }
 .quantity-control { display: grid; grid-template-columns: 1.75rem 1.25rem 1.75rem; align-items: center; text-align: center; }
 .quantity-control button { height: 1.75rem; border: 1px solid rgba(161,214,218,.12); border-radius: .5rem; color: #dcebee; background: rgba(255,255,255,.04); cursor: pointer; }
@@ -326,7 +332,8 @@ h2 { margin-bottom: 0; color: #f6fbfc; font-size: 1.08rem; letter-spacing: -.015
 .table-panel { min-height: 12rem; }
 
 .kds-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: .75rem; }
-.kds-card { min-height: 18rem; }
+.kds-card { min-height: 18rem; padding: 1.1rem; border-radius: 1rem; }
+.kds-card h2 { font-size: 1.35rem; font-weight: 800; }
 .kds-card-head { display: flex; align-items: flex-start; justify-content: space-between; }
 .kds-items { display: grid; gap: .45rem; margin: 1.1rem 0; }
 .kds-items div { display: grid; grid-template-columns: 2.2rem 1fr; padding: .55rem; border-radius: .55rem; background: rgba(255,255,255,.025); font-size: .82rem; }

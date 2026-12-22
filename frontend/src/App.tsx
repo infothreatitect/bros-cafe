@@ -33,11 +33,13 @@ type MenuItem = {
 type MenuCategory = { id: string; name: string; items: MenuItem[] }
 type CartLine = MenuItem & { quantity: number }
 type POSLine = CartLine & { key: string; addonIds: string[] }
+type Quote = { quoteId: string; subtotalMinor: number; taxMinor: number; totalMinor: number }
 type TableRow = { id: string; label: string; capacity: number | null; status: string }
 type OrderRow = {
   id: string
   order_number: string
-  channel: string
+  business_day: string
+  table_label: string | null
   order_status: string
   payment_status: string
   kitchen_status: string
@@ -47,6 +49,8 @@ type OrderRow = {
 type CashCollectionOrder = {
   id: string
   order_number: string
+  business_day: string
+  table_label: string | null
   amount_due_minor: number
 }
 type KitchenItem = { name: string; quantity: number; addons: string[] }
@@ -56,7 +60,7 @@ type TicketRow = {
   station_name: string
   created_at: string
   order_number: string
-  channel: string
+  table_label: string | null
   payment_status: string
   items: KitchenItem[]
 }
@@ -65,6 +69,16 @@ type CashierKitchenTicket = {
   table_label: string | null
   status: string
   items: KitchenItem[]
+}
+
+class ApiError extends Error {
+  status: number
+  code: string | undefined
+  constructor(status: number, code?: string) {
+    super(`Request failed (${status})`)
+    this.status = status
+    this.code = code
+  }
 }
 
 async function apiFetch<T>(path: string, user: User, options?: RequestInit): Promise<T> {
@@ -77,11 +91,25 @@ async function apiFetch<T>(path: string, user: User, options?: RequestInit): Pro
       ...options?.headers,
     },
   })
-  if (!response.ok) throw new Error(`Request failed (${response.status})`)
+  if (!response.ok) {
+    const body = await response.json().catch(() => null) as { error?: { code?: string } } | null
+    throw new ApiError(response.status, body?.error?.code)
+  }
   return await response.json() as T
 }
 
 const menuStatusLabels: Record<string, string> = { AVAILABLE: 'Available', SOLD_OUT: 'Sold out', PAUSED: 'Hidden' }
+
+const tableStatusLabels: Record<string, string> = { AVAILABLE: 'Free', OCCUPIED: 'Busy', NEEDS_CLEANING: 'Needs cleaning', OUT_OF_SERVICE: 'Out of service' }
+
+function placeLabel(order: { table_label: string | null }) {
+  return order.table_label ?? 'Takeaway'
+}
+
+// Order numbers restart each day, so lists show the day too.
+function formatDay(day: string) {
+  return new Date(`${day}T00:00`).toLocaleDateString('en-IN', { day: 'numeric', month: 'short' })
+}
 
 function formatMoney(minor: number) {
   return new Intl.NumberFormat('en-IN', {
@@ -230,7 +258,7 @@ function OverviewPage({ user }: { user: User }) {
           <div className="compact-list">
             {orders.slice(0, 5).map((order) => (
               <div className="compact-row" key={order.id}>
-                <div><strong>{order.order_number}</strong><span>{order.channel}</span></div>
+                <div><strong>{order.order_number}</strong><span>{placeLabel(order)}</span></div>
                 <div className="align-right"><strong>{formatMoney(order.total_minor)}</strong><span className={`status-text ${order.payment_status.toLowerCase()}`}>{order.payment_status}</span></div>
               </div>
             ))}
@@ -245,8 +273,11 @@ function OverviewPage({ user }: { user: User }) {
 function POSPage({ user }: { user: User }) {
   const [categories, setCategories] = useState<MenuCategory[]>([])
   const [cart, setCart] = useState<POSLine[]>([])
-  const [quote, setQuote] = useState<{ quoteId: string; subtotalMinor: number; taxMinor: number; totalMinor: number } | null>(null)
-  const [channel, setChannel] = useState('COUNTER')
+  const [quote, setQuote] = useState<Quote | null>(null)
+  const [tables, setTables] = useState<TableRow[]>([])
+  const [place, setPlace] = useState<'' | 'DINE_IN' | 'TAKEAWAY'>('')
+  const [tableId, setTableId] = useState('')
+  const [placing, setPlacing] = useState(false)
   const [message, setMessage] = useState('')
 
   useEffect(() => {
@@ -254,6 +285,12 @@ function POSPage({ user }: { user: User }) {
       .then((data) => setCategories(data.categories))
       .catch(() => setMessage('Could not load the menu.'))
   }, [user])
+
+  const loadTables = useCallback(() => apiFetch<{ tables: TableRow[] }>('/api/tables', user)
+    .then((data) => setTables(data.tables.filter((table) => table.status !== 'OUT_OF_SERVICE')))
+    .catch(() => setMessage('Could not load the tables.')), [user])
+  // Runs again after each choice and each order, so "Busy" stays current.
+  useEffect(() => { void loadTables() }, [loadTables, place])
 
   const allItems = categories.flatMap((category) => category.items)
   const cartSubtotal = cart.reduce((sum, line) => sum + unitPrice(line) * line.quantity, 0)
@@ -264,11 +301,13 @@ function POSPage({ user }: { user: User }) {
 
   // Any change needs a new server price, so the old quote is dropped.
   function updateLine(key: string, change: Partial<POSLine>) {
+    if (placing) return
     setQuote(null)
     setCart((current) => current.map((line) => line.key === key ? { ...line, ...change } : line).filter((line) => line.quantity > 0))
   }
 
   function addItem(item: MenuItem) {
+    if (placing) return
     const plain = cart.find((line) => line.id === item.id && line.addonIds.length === 0)
     if (plain) return updateLine(plain.key, { quantity: plain.quantity + 1 })
     setQuote(null)
@@ -280,44 +319,57 @@ function POSPage({ user }: { user: User }) {
     updateLine(line.key, { addonIds })
   }
 
-  async function requestQuote() {
-    if (cart.length === 0) return
+  async function placeOrder() {
+    if (!place) return setMessage('Choose a table or takeaway first.')
+    if (place === 'DINE_IN' && !tableId) return setMessage('Choose which table first.')
+    setPlacing(true)
     setMessage('')
     try {
-      const result = await apiFetch<{ quoteId: string; subtotalMinor: number; taxMinor: number; totalMinor: number }>('/api/quotes', user, {
+      let current = quote
+      if (!current) {
+        current = await apiFetch<Quote>('/api/quotes', user, {
+          method: 'POST',
+          body: JSON.stringify({ lines: cart.map((item) => ({ itemId: item.id, quantity: item.quantity, addonIds: item.addonIds })) }),
+        })
+        setQuote(current)
+        if (current.totalMinor !== cartSubtotal) {
+          setMessage(`The total is now ${formatMoney(current.totalMinor)}. Check it, then press Place order again.`)
+          return
+        }
+      }
+      const result = await apiFetch<{ orderNumber: string; tableLabel: string | null }>('/api/orders', user, {
         method: 'POST',
-        body: JSON.stringify({ lines: cart.map((item) => ({ itemId: item.id, quantity: item.quantity, addonIds: item.addonIds })) }),
+        body: JSON.stringify({ quoteId: current.quoteId, channel: place, ...(place === 'DINE_IN' ? { tableId } : {}) }),
       })
-      setQuote(result)
-    } catch {
-      setMessage('Could not create a server quote.')
-    }
-  }
-
-  async function createOrder() {
-    if (!quote) return
-    setMessage('')
-    try {
-      const result = await apiFetch<{ id: string; orderNumber: string }>('/api/orders', user, {
-        method: 'POST',
-        body: JSON.stringify({
-          quoteId: quote.quoteId,
-          channel,
-          idempotencyKey: crypto.randomUUID(),
-        }),
-      })
-      setMessage(`Order ${result.orderNumber} created and sent to KDS.`)
+      setMessage(`Order ${result.orderNumber} · ${result.tableLabel ?? 'Takeaway'} sent to the kitchen.`)
       setCart([])
       setQuote(null)
-    } catch {
-      setMessage('Could not create the order.')
+      setPlace('')
+      setTableId('')
+    } catch (error) {
+      // Without a clear refusal the order may have been saved. Keeping the quote makes a retry safe.
+      if (!(error instanceof ApiError) || error.status >= 500) {
+        setMessage('No answer from the server. Press Place order again. It will not be sent twice.')
+        return
+      }
+      setQuote(null)
+      if (error.code === 'TABLE_UNAVAILABLE') {
+        setTableId('')
+        void loadTables()
+        setMessage('That table is out of service. Choose another one.')
+      } else if (error.code === 'QUOTE_EXPIRED') {
+        setMessage('The price check ran out. Press Place order again.')
+      } else {
+        setMessage('The order was not accepted. An item may be sold out. Remove it and try again.')
+      }
+    } finally {
+      setPlacing(false)
     }
   }
 
   return (
     <section>
       <PageHeader eyebrow="POINT OF SALE" title="Create order" />
-      {message && <p className="notice glass-panel" role="status">{message}</p>}
       <div className="pos-layout">
         <article className="panel glass-panel menu-browser">
           <div className="panel-heading"><div><p className="eyebrow">MENU</p><h2>Available items</h2></div></div>
@@ -357,23 +409,29 @@ function POSPage({ user }: { user: User }) {
             ))}
             {cart.length === 0 && <p className="empty-state">Select menu items to begin.</p>}
           </div>
-          <label className="field-label">Channel
-            <select value={channel} onChange={(event) => setChannel(event.target.value)}>
-              <option value="COUNTER">Counter</option>
-              <option value="TAKEAWAY">Takeaway</option>
-              <option value="DINE_IN_QR">Dine-in QR</option>
-            </select>
-          </label>
+          <fieldset className="place-options">
+            <legend>Where is this order for?</legend>
+            <label><input type="radio" name="place" checked={place === 'DINE_IN'} onChange={() => setPlace('DINE_IN')} />Table</label>
+            <label><input type="radio" name="place" checked={place === 'TAKEAWAY'} onChange={() => setPlace('TAKEAWAY')} />Takeaway</label>
+          </fieldset>
+          {place === 'DINE_IN' && (
+            <fieldset className="place-options">
+              <legend>Which table?</legend>
+              {tables.map((table) => (
+                <label key={table.id}>
+                  <input type="radio" name="table" checked={tableId === table.id} onChange={() => setTableId(table.id)} />
+                  <span>{table.label}{table.status !== 'AVAILABLE' && <small>{tableStatusLabels[table.status]}</small>}</span>
+                </label>
+              ))}
+            </fieldset>
+          )}
           <div className="cart-total">
             <span>Subtotal</span><strong>{formatMoney(quote?.subtotalMinor ?? cartSubtotal)}</strong>
             <span>Tax</span><strong>{formatMoney(quote?.taxMinor ?? 0)}</strong>
             <span className="grand-total">Total</span><strong className="grand-total">{formatMoney(quote?.totalMinor ?? cartSubtotal)}</strong>
           </div>
-          {!quote ? (
-            <button className="primary-button liquid-button full-width" type="button" onClick={() => void requestQuote()} disabled={cart.length === 0}>Confirm server quote</button>
-          ) : (
-            <button className="primary-button liquid-button full-width" type="button" onClick={() => void createOrder()}>Place order</button>
-          )}
+          <div role="status">{message && <p className="notice glass-panel">{message}</p>}</div>
+          <button className="primary-button liquid-button full-width" type="button" onClick={() => void placeOrder()} disabled={cart.length === 0 || placing}>{placing ? 'Placing order…' : 'Place order'}</button>
         </aside>
       </div>
     </section>
@@ -396,10 +454,10 @@ function OrdersPage({ user }: { user: User }) {
       } />
       <article className="panel glass-panel table-panel">
         <div className="responsive-table">
-          <div className="table-head"><span>Order</span><span>Channel</span><span>Kitchen</span><span>Payment</span><span>Total</span></div>
+          <div className="table-head"><span>Order</span><span>Table</span><span>Kitchen</span><span>Payment</span><span>Total</span></div>
           {filtered.map((order) => (
             <div className="table-row" key={order.id}>
-              <strong>{order.order_number}</strong><span>{order.channel}</span><span className="status-chip">{order.kitchen_status}</span><span className="status-chip">{order.payment_status}</span><strong>{formatMoney(order.total_minor)}</strong>
+              <strong>{order.order_number} · {formatDay(order.business_day)}</strong><span>{placeLabel(order)}</span><span className="status-chip">{order.kitchen_status}</span><span className="status-chip">{order.payment_status}</span><strong>{formatMoney(order.total_minor)}</strong>
             </div>
           ))}
           {filtered.length === 0 && <p className="empty-state">No matching orders.</p>}
@@ -441,7 +499,7 @@ function KDSPage({ user }: { user: User }) {
       <div className="kds-grid">
         {tickets.map((ticket) => (
           <article className="kds-card glass-panel" key={ticket.id}>
-            <div className="kds-card-head"><div><p className="eyebrow">{ticket.channel}</p><h2>{ticket.order_number}</h2></div><span className="status-chip">{ticket.status}</span></div>
+            <div className="kds-card-head"><h2>{ticket.order_number} · {placeLabel(ticket)}</h2><span className="status-chip">{ticket.status}</span></div>
             <KitchenItems items={ticket.items} />
             <div className="kds-actions">
               {ticket.status === 'NEW' && <button className="primary-button" onClick={() => void transition(ticket.id, 'ACCEPTED')}>Accept</button>}
@@ -490,7 +548,7 @@ function CashierKitchenPage({ user }: { user: User }) {
         {tickets.map((ticket) => (
           <article className="kds-card glass-panel" key={ticket.order_number}>
             <div className="kds-card-head">
-              <div><p className="eyebrow">TABLE {ticket.table_label ?? '—'}</p><h2>{ticket.order_number}</h2></div>
+              <h2>{ticket.order_number} · {placeLabel(ticket)}</h2>
               <span className="status-chip">{ticket.status}</span>
             </div>
             <KitchenItems items={ticket.items} />
@@ -578,7 +636,7 @@ function TablesPage({ user }: { user: User }) {
         {tables.map((table) => (
           <article className="table-card glass-panel" key={table.id}>
             <div className="table-visual">{table.label}</div>
-            <div><p className="eyebrow">{table.status.replaceAll('_', ' ')}</p><h2>{table.label}</h2><span>{table.capacity ? `${table.capacity} seats` : 'Seats not set'}</span></div>
+            <div><p className="eyebrow">{tableStatusLabels[table.status] ?? table.status}</p><h2>{table.label}</h2><span>{table.capacity ? `${table.capacity} seats` : 'Seats not set'}</span></div>
             <button className="quiet-button" onClick={() => void updateTable(table)}>{table.status === 'AVAILABLE' ? 'Seat table' : table.status === 'OUT_OF_SERVICE' ? 'Put back in service' : 'Clear table'}</button>
           </article>
         ))}
@@ -600,7 +658,7 @@ function OrdersAndPaymentsPage({ user, payments }: { user: User; payments: boole
       </div>
       <article className="panel glass-panel table-panel">
         {orders.map((order) => (
-          <div className="payment-row" key={order.id}><div><strong>{order.order_number}</strong><span>{order.channel}</span></div><span className="status-chip">{order.payment_status}</span><strong>{formatMoney(order.total_minor)}</strong></div>
+          <div className="payment-row" key={order.id}><div><strong>{order.order_number}</strong><span>{placeLabel(order)} · {formatDay(order.business_day)}</span></div><span className="status-chip">{order.payment_status}</span><strong>{formatMoney(order.total_minor)}</strong></div>
         ))}
         {orders.length === 0 && <p className="empty-state">No payment records.</p>}
       </article>
@@ -660,7 +718,7 @@ function CashierPaymentsPage({ user }: { user: User }) {
         <p className="muted">Only record cash after it has been received. Card and UPI collection are not enabled.</p>
         {orders.map((order) => (
           <div className="payment-row" key={order.id}>
-            <strong>{order.order_number}</strong>
+            <div><strong>{order.order_number}</strong><span>{placeLabel(order)} · {formatDay(order.business_day)}</span></div>
             <strong>{formatMoney(order.amount_due_minor)} due</strong>
             <button className="primary-button" disabled={busyOrderId !== null} onClick={() => void recordCash(order)}>
               {busyOrderId === order.id ? 'Recording…' : 'Record cash received'}
