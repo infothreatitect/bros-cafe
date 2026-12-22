@@ -60,6 +60,16 @@ npm run import:menu -- --apply
 `setup:outlet` sets the business name, the outlet name and Table 1 to Table 7,
 and takes the four demo tables out of service.
 
+It also saves the details printed on the bill. Open `scripts/setup-outlet.mjs`,
+find the line that starts with `const billDetails`, and type between the quotes:
+
+```js
+const billDetails = { address: "Shop 1, Example Road, Virar", phone: "00000 00000", fssai_number: "12345678901234" };
+```
+
+Then run the preview and the `--apply` command above. An empty one is left off
+the bill. The FSSAI number must have exactly 14 digits.
+
 `import:menu` makes the menu match `data/menu.csv`:
 
 - Edit the file in Excel or VS Code and keep the heading line. `notes` is `veg`,

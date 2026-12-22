@@ -147,6 +147,16 @@ Tables and order numbers:
 - Kitchen screens show only the current café day, because numbers repeat on other days. An order still open at 4 AM leaves the kitchen screen but stays in Orders.
 - `npm run db:migrate` always uses the project's `.env`, even with `node --env-file`. Try a new migration in a separate copy of the project first.
 
+Payments, cancelling and the bill:
+
+- Paying, undoing, cancelling and kitchen steps lock the order first, so they take turns. Their totals are read after the lock.
+- The app may change only the state and undo reason of a saved payment, never its amount or type.
+- Cancelling a paid order needs the exact amount handed back. If the payments changed in the meantime it is refused.
+- Kitchen staff cannot cancel. Cancelling does not free the table.
+- The order page sends the same payment key until it shows what was saved, so a retry cannot count twice.
+- The bill is a plain bill without GST, printed only after the latest payments are loaded.
+- The Payments page is the same for every role and lists only unpaid orders. The owner's three count cards were removed.
+
 ## Existing implementation notes from the remote baseline
 
 These notes describe code already present in the remote baseline; they do not expand the owner-approved delivery scope above.

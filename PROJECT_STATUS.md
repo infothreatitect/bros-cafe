@@ -56,6 +56,8 @@
 - **Applied on Neon on 2026-12-23:** migrations 005 and 006 on the development and test branches; café name, outlet name, seven tables, sample menu and add-ons on development. 8 database tests and 68 of 68 role checks pass there.
 - **M3 tables and order numbers — done.** The POS asks for a table or takeaway, the table is marked busy, and orders get daily numbers such as `#001` (migration 007, on both Neon branches). Kitchen, order and payment screens show the table.
 - M3 checks: 12 database tests and 68 of 68 role checks on Neon, one test order (`#001`, takeaway) on development, and browser checks for double taps, lost replies, price changes and tables out of service on the temporary database.
+- **M4 payments, cancelling and the bill — done.** Each order has its own page to take cash or UPI (also in parts), undo a wrong payment, cancel, and print the bill (migration 008, on both Neon branches).
+- M4 checks: 14 database tests and 80 of 80 role checks on Neon, and browser checks on the temporary database for split payments, lost replies, double taps, undo, cancel, stale pages and the printed bill as PDF at 80 mm and A4. No real printer was tried.
 
 ## Not included
 
@@ -68,7 +70,9 @@
 
 - The Overview page stays empty for cashiers and kitchen staff, because it also asks for sales figures they may not see. Fix with M6.
 - The final menu and add-on list, when the client provides them.
-- M4 payments and bill, then M5 kitchen, M6 daily summary, M7 menu editor, M8 opening-day walkthrough.
+- The café's address, phone and 14-digit FSSAI number for the bill, in `scripts/setup-outlet.mjs`. The FSSAI number should be there before opening day.
+- The client confirms the FSSAI rule, and their CA checks the bill.
+- M5 kitchen, M6 daily summary, M7 menu editor, M8 opening-day walkthrough.
 - Confirm the global Platform operator scope before expanding role administration.
 - Complete end-to-end browser test timing for cold-start Functions requests.
 - Continue pricing worker, loyalty ledger, and offline sync implementation.
