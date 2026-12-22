@@ -145,6 +145,16 @@ async function getAccessContext(req: Request, res: Response, requestId: string):
   }
 }
 
+// Answers the request itself when no database connection is free.
+async function connect(res: Response, requestId: string): Promise<PoolClient | null> {
+  try {
+    return await getDatabasePool().connect()
+  } catch {
+    res.status(503).json({ error: { code: 'SERVER_UNAVAILABLE', request_id: requestId } })
+    return null
+  }
+}
+
 async function audit(
   context: AccessContext, requestId: string, action: string, entityType: string, entityId: string,
   metadata: object = {}, reason: string | null = null, db: Pool | PoolClient = getDatabasePool(),
@@ -550,8 +560,8 @@ async function handleOrderCreate(req: Request, res: Response, requestId: string)
     return
   }
 
-  const pool = getDatabasePool()
-  const client = await pool.connect()
+  const client = await connect(res, requestId)
+  if (!client) return
   try {
     await client.query('BEGIN')
     // The lock makes a double tap wait here, so one quote can become only one order.
@@ -649,7 +659,8 @@ async function withLockedOrder(
   res: Response, requestId: string, context: AccessContext, orderId: string,
   work: (client: PoolClient, order: LockedOrder) => Promise<OrderReply>,
 ) {
-  const client = await getDatabasePool().connect()
+  const client = await connect(res, requestId)
+  if (!client) return
   try {
     await client.query('BEGIN')
     const order = await client.query(
@@ -879,8 +890,8 @@ async function handleKdsTransition(req: Request, res: Response, requestId: strin
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
     return
   }
-  const pool = getDatabasePool()
-  const client = await pool.connect()
+  const client = await connect(res, requestId)
+  if (!client) return
   try {
     await client.query('BEGIN')
     // The order is locked first, in the same order as when it is paid or cancelled.

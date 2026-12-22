@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { flushSync } from 'react-dom'
 import {
   onAuthStateChanged,
   signInWithEmailAndPassword,
@@ -281,7 +282,7 @@ function OverviewPage({ user }: { user: User }) {
             {orders.slice(0, 5).map((order) => (
               <div className="compact-row" key={order.id}>
                 <div><strong>{order.order_number}</strong><span>{placeLabel(order)}</span></div>
-                <div className="align-right"><strong>{formatMoney(order.total_minor)}</strong><span className={`status-text ${order.payment_status.toLowerCase()}`}>{order.payment_status}</span></div>
+                <div className="align-right"><strong>{formatMoney(order.total_minor)}</strong><span className={`status-text ${order.payment_status.toLowerCase()}`}>{paymentLabel(order)}</span></div>
               </div>
             ))}
             {orders.length === 0 && <p className="empty-state">No orders yet. Create one in POS.</p>}
@@ -720,7 +721,7 @@ function ReasonForm({ title, note, returned, required, confirmLabel, keepLabel, 
       <label className="field-label">{required ? 'Reason' : 'Reason (optional)'}
         <input ref={input} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={200} pattern={required ? '.*\\S.*' : undefined} title="Write a short reason" required={required} />
       </label>
-      {returned && <label className="check-label"><input type="checkbox" required />{returned}</label>}
+      {returned && <label className="check-label" key={returned}><input type="checkbox" required />{returned}</label>}
       <div className="button-row">
         <button className="danger-button" type="submit" disabled={busy}>{confirmLabel}</button>
         <button className="quiet-button" type="button" onClick={onClose} disabled={busy}>{keepLabel}</button>
@@ -737,18 +738,24 @@ const orderProblems: Record<string, string> = {
   RETURN_MISMATCH: 'The payments on this order have changed. Check the amount, then try again.',
 }
 
-function OrderPage({ user, permissions }: { user: User; permissions: readonly string[] }) {
+// The key starts a fresh page for each order, so one order's amounts never stay for the next.
+function OrderRoute({ user, permissions }: { user: User; permissions: readonly string[] }) {
   const { orderId } = useParams()
+  return <OrderPage key={orderId} orderId={orderId} user={user} permissions={permissions} />
+}
+
+function OrderPage({ orderId, user, permissions }: { orderId: string | undefined; user: User; permissions: readonly string[] }) {
   const [order, setOrder] = useState<OrderDetail | null>(null)
   const [message, setMessage] = useState('')
   const [amount, setAmount] = useState<string | null>(null)
   const [asking, setAsking] = useState('')
   const [busy, setBusy] = useState(false)
-  // The same key is sent until a payment is saved, so a retry cannot count twice.
+  // The same key is sent until this page shows what was saved, so a retry cannot count twice.
   const paymentKey = useRef(crypto.randomUUID())
 
   const load = useCallback(() => apiFetch<{ order: OrderDetail }>(`/api/orders/${orderId}`, user)
-    .then((data) => { setOrder(data.order); return true })
+    // Shown at once, so the bill is up to date when printing starts.
+    .then((data) => { flushSync(() => setOrder(data.order)); return true })
     .catch(() => false), [orderId, user])
   useEffect(() => { void load().then((loaded) => { if (!loaded) setMessage('Could not load this order. Reload the page.') }) }, [load])
 
@@ -757,14 +764,20 @@ function OrderPage({ user, permissions }: { user: User; permissions: readonly st
     setMessage('')
     let result: string
     let answered = true
+    let saved = false
     try {
       result = done(await apiFetch<T>(`/api/orders/${orderId}${path}`, user, { method: 'POST', body: JSON.stringify(body) }))
+      saved = true
       setAsking('')
     } catch (error) {
       answered = error instanceof ApiError && error.status < 500
       result = orderProblems[error instanceof ApiError ? error.code ?? '' : ''] ?? 'That was not accepted. Reload the page and try again.'
     }
     const loaded = await load()
+    if (saved && loaded) {
+      paymentKey.current = crypto.randomUUID()
+      setAmount(null)
+    }
     if (!answered) {
       result = loaded
         ? 'The connection dropped. This page now shows what was saved. Check it before you press again.'
@@ -784,15 +797,21 @@ function OrderPage({ user, permissions }: { user: User; permissions: readonly st
   const typed = amount ?? String(dueMinor / 100)
   const isEarly = order.kitchen_status === 'NEW' && paidMinor === 0
 
+  async function printBill() {
+    setBusy(true)
+    const loaded = await load()
+    setBusy(false)
+    setMessage(loaded ? '' : 'The bill was not printed, because the latest payments could not be checked. Try again.')
+    if (loaded) window.print()
+  }
+
   function takePayment(tenderType: 'CASH' | 'UPI') {
     const amountMinor = parseRupees(typed)
     if (!amountMinor) return setMessage('Type the amount in rupees, such as 520 or 520.50.')
     if (amountMinor > dueMinor) return setMessage(orderProblems.AMOUNT_TOO_HIGH)
     void send<{ tenderType: string; amountMinor: number; duplicate?: boolean }>('/tenders', { tenderType, amountMinor, idempotencyKey: paymentKey.current }, (reply) => {
-      paymentKey.current = crypto.randomUUID()
-      setAmount(null)
-      const saved = `${tenderLabels[reply.tenderType]} ${formatMoney(reply.amountMinor)}`
-      return reply.duplicate ? `${saved} was already recorded. Nothing new was added.` : `${saved} recorded.`
+      const payment = `${tenderLabels[reply.tenderType]} ${formatMoney(reply.amountMinor)}`
+      return reply.duplicate ? `${payment} was already recorded. Nothing new was added. Check what is still to pay.` : `${payment} recorded.`
     })
   }
 
@@ -855,7 +874,7 @@ function OrderPage({ user, permissions }: { user: User; permissions: readonly st
       <article className="panel glass-panel order-actions">
         <div role="status">{message && <p className="notice glass-panel">{message}</p>}</div>
         <div className="button-row">
-          <button className="quiet-button" type="button" onClick={() => window.print()}>Print bill</button>
+          <button className="quiet-button" type="button" disabled={busy} onClick={() => void printBill()}>Print bill</button>
           {!cancelled && (isEarly || permissions.includes('orders.cancel.any')) && <button className="quiet-button danger-text" type="button" disabled={busy} onClick={() => setAsking('cancel')}>Cancel order</button>}
         </div>
         {!cancelled && !isEarly && !permissions.includes('orders.cancel.any') && <p className="muted small-print">Only a manager or owner can cancel this order now.</p>}
@@ -1084,7 +1103,7 @@ function StaffApplication({ user, profile }: { user: User; profile: StaffProfile
           <Route path="/" element={<StaffRoute path="/" profile={profile}><OverviewPage user={user} /></StaffRoute>} />
           <Route path="/pos" element={<StaffRoute path="/pos" profile={profile}><POSPage user={user} /></StaffRoute>} />
           <Route path="/orders" element={<StaffRoute path="/orders" profile={profile}><OrdersPage user={user} /></StaffRoute>} />
-          <Route path="/orders/:orderId" element={<StaffRoute path="/orders" profile={profile}><OrderPage user={user} permissions={profile.permissions} /></StaffRoute>} />
+          <Route path="/orders/:orderId" element={<StaffRoute path="/orders" profile={profile}><OrderRoute user={user} permissions={profile.permissions} /></StaffRoute>} />
           <Route path="/kds" element={<StaffRoute path="/kds" profile={profile}>{profile.permissions.includes('kds.transition') ? <KDSPage user={user} /> : <CashierKitchenPage user={user} />}</StaffRoute>} />
           <Route path="/menu" element={<StaffRoute path="/menu" profile={profile}><MenuPage user={user} canEdit={profile.permissions.includes('menu.write')} /></StaffRoute>} />
           <Route path="/pricing" element={<StaffRoute path="/pricing" profile={profile}><PricingPage /></StaffRoute>} />
