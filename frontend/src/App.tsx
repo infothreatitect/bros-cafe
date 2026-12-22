@@ -5,8 +5,9 @@ import {
   signOut,
   type User,
 } from 'firebase/auth'
-import { NavLink, Navigate, Route, Routes, useNavigate } from 'react-router-dom'
+import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { auth } from './lib/firebase'
+import { parseRupees } from './lib/money'
 import {
   getStaffNavigation,
   hasStaffRoutePermission,
@@ -52,6 +53,14 @@ type CashCollectionOrder = {
   business_day: string
   table_label: string | null
   amount_due_minor: number
+}
+type OrderDetail = OrderRow & {
+  cancel_reason: string | null
+  subtotal_minor: number
+  tax_minor: number
+  cafe: { name: string; outlet: string; timezone: string; address: string | null; phone: string | null; fssai: string | null }
+  items: (KitchenItem & { total_minor: number })[]
+  payments: { id: string; tender_type: string; amount_minor: number; state: string; undo_reason: string | null; created_at: string }[]
 }
 type KitchenItem = { name: string; quantity: number; addons: string[] }
 type TicketRow = {
@@ -102,6 +111,15 @@ const menuStatusLabels: Record<string, string> = { AVAILABLE: 'Available', SOLD_
 
 const tableStatusLabels: Record<string, string> = { AVAILABLE: 'Free', OCCUPIED: 'Busy', NEEDS_CLEANING: 'Needs cleaning', OUT_OF_SERVICE: 'Out of service' }
 
+const kitchenStatusLabels: Record<string, string> = { NEW: 'New', ACCEPTED: 'Accepted', PREPARING: 'Preparing', READY: 'Ready', SERVED: 'Handed over', CANCELLED: 'Cancelled' }
+const paymentStatusLabels: Record<string, string> = { UNPAID: 'Unpaid', SETTLED: 'Paid', REFUNDED: 'Money returned' }
+const tenderLabels: Record<string, string> = { CASH: 'Cash', UPI: 'UPI', CARD: 'Card', EXTERNAL: 'Other' }
+
+function paymentLabel(order: { order_status: string; payment_status: string }) {
+  if (order.order_status === 'CANCELLED' && order.payment_status === 'UNPAID') return 'Nothing to pay'
+  return paymentStatusLabels[order.payment_status] ?? order.payment_status
+}
+
 function placeLabel(order: { table_label: string | null }) {
   return order.table_label ?? 'Takeaway'
 }
@@ -118,6 +136,10 @@ function formatMoney(minor: number) {
     minimumFractionDigits: minor % 100 === 0 ? 0 : 2,
     maximumFractionDigits: 2,
   }).format(minor / 100)
+}
+
+function formatTime(moment: string, timeZone: string) {
+  return new Date(moment).toLocaleString('en-IN', { timeZone, day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' })
 }
 
 function DietMark({ diet }: { diet: MenuItem['diet'] }) {
@@ -278,6 +300,7 @@ function POSPage({ user }: { user: User }) {
   const [place, setPlace] = useState<'' | 'DINE_IN' | 'TAKEAWAY'>('')
   const [tableId, setTableId] = useState('')
   const [placing, setPlacing] = useState(false)
+  const [placed, setPlaced] = useState<{ id: string; orderNumber: string } | null>(null)
   const [message, setMessage] = useState('')
 
   useEffect(() => {
@@ -323,6 +346,7 @@ function POSPage({ user }: { user: User }) {
     if (!place) return setMessage('Choose a table or takeaway first.')
     if (place === 'DINE_IN' && !tableId) return setMessage('Choose which table first.')
     setPlacing(true)
+    setPlaced(null)
     setMessage('')
     try {
       let current = quote
@@ -337,11 +361,12 @@ function POSPage({ user }: { user: User }) {
           return
         }
       }
-      const result = await apiFetch<{ orderNumber: string; tableLabel: string | null }>('/api/orders', user, {
+      const result = await apiFetch<{ id: string; orderNumber: string; tableLabel: string | null }>('/api/orders', user, {
         method: 'POST',
         body: JSON.stringify({ quoteId: current.quoteId, channel: place, ...(place === 'DINE_IN' ? { tableId } : {}) }),
       })
       setMessage(`Order ${result.orderNumber} · ${result.tableLabel ?? 'Takeaway'} sent to the kitchen.`)
+      setPlaced(result)
       setCart([])
       setQuote(null)
       setPlace('')
@@ -431,6 +456,7 @@ function POSPage({ user }: { user: User }) {
             <span className="grand-total">Total</span><strong className="grand-total">{formatMoney(quote?.totalMinor ?? cartSubtotal)}</strong>
           </div>
           <div role="status">{message && <p className="notice glass-panel">{message}</p>}</div>
+          {placed && <Link className="quiet-button take-payment" to={`/orders/${placed.id}`}>Take payment for {placed.orderNumber}</Link>}
           <button className="primary-button liquid-button full-width" type="button" onClick={() => void placeOrder()} disabled={cart.length === 0 || placing}>{placing ? 'Placing order…' : 'Place order'}</button>
         </aside>
       </div>
@@ -457,7 +483,7 @@ function OrdersPage({ user }: { user: User }) {
           <div className="table-head"><span>Order</span><span>Table</span><span>Kitchen</span><span>Payment</span><span>Total</span></div>
           {filtered.map((order) => (
             <div className="table-row" key={order.id}>
-              <strong>{order.order_number} · {formatDay(order.business_day)}</strong><span>{placeLabel(order)}</span><span className="status-chip">{order.kitchen_status}</span><span className="status-chip">{order.payment_status}</span><strong>{formatMoney(order.total_minor)}</strong>
+              <Link className="row-link" to={`/orders/${order.id}`}>{order.order_number} · {formatDay(order.business_day)}</Link><span>{placeLabel(order)}</span><span className={`status-chip${order.order_status === 'CANCELLED' ? ' cancelled' : ''}`}>{kitchenStatusLabels[order.kitchen_status] ?? order.kitchen_status}</span><span className="status-chip">{paymentLabel(order)}</span><strong>{formatMoney(order.total_minor)}</strong>
             </div>
           ))}
           {filtered.length === 0 && <p className="empty-state">No matching orders.</p>}
@@ -498,8 +524,8 @@ function KDSPage({ user }: { user: User }) {
       {message && <p className="notice glass-panel">{message}</p>}
       <div className="kds-grid">
         {tickets.map((ticket) => (
-          <article className="kds-card glass-panel" key={ticket.id}>
-            <div className="kds-card-head"><h2>{ticket.order_number} · {placeLabel(ticket)}</h2><span className="status-chip">{ticket.status}</span></div>
+          <article className={`kds-card glass-panel${ticket.status === 'CANCELLED' ? ' cancelled' : ''}`} key={ticket.id}>
+            <div className="kds-card-head"><h2>{ticket.order_number} · {placeLabel(ticket)}</h2><span className={`status-chip${ticket.status === 'CANCELLED' ? ' cancelled' : ''}`}>{kitchenStatusLabels[ticket.status] ?? ticket.status}</span></div>
             <KitchenItems items={ticket.items} />
             <div className="kds-actions">
               {ticket.status === 'NEW' && <button className="primary-button" onClick={() => void transition(ticket.id, 'ACCEPTED')}>Accept</button>}
@@ -546,10 +572,10 @@ function CashierKitchenPage({ user }: { user: User }) {
       {message && <p className="notice glass-panel" role="status">{message}</p>}
       <div className="kds-grid">
         {tickets.map((ticket) => (
-          <article className="kds-card glass-panel" key={ticket.order_number}>
+          <article className={`kds-card glass-panel${ticket.status === 'CANCELLED' ? ' cancelled' : ''}`} key={ticket.order_number}>
             <div className="kds-card-head">
               <h2>{ticket.order_number} · {placeLabel(ticket)}</h2>
-              <span className="status-chip">{ticket.status}</span>
+              <span className={`status-chip${ticket.status === 'CANCELLED' ? ' cancelled' : ''}`}>{kitchenStatusLabels[ticket.status] ?? ticket.status}</span>
             </div>
             <KitchenItems items={ticket.items} />
           </article>
@@ -645,89 +671,240 @@ function TablesPage({ user }: { user: User }) {
   )
 }
 
-function OrdersAndPaymentsPage({ user, payments }: { user: User; payments: boolean }) {
-  const [orders, setOrders] = useState<OrderRow[]>([])
-  useEffect(() => { void apiFetch<{ orders: OrderRow[] }>('/api/orders', user).then((data) => setOrders(data.orders)).catch(() => setOrders([])) }, [user])
+function PaymentsPage({ user }: { user: User }) {
+  const [orders, setOrders] = useState<CashCollectionOrder[]>([])
+  const [message, setMessage] = useState('Loading…')
+  useEffect(() => {
+    void apiFetch<{ orders: CashCollectionOrder[] }>('/api/cash-collection', user).then((data) => {
+      setOrders(data.orders)
+      setMessage(data.orders.length === 0 ? 'Every order is paid.' : '')
+    }).catch(() => setMessage('Could not load the unpaid orders. Reload the page.'))
+  }, [user])
   return (
     <section>
-      <PageHeader eyebrow={payments ? 'PAYMENTS & RECONCILIATION' : 'ORDER HISTORY'} title={payments ? 'Payments' : 'Order history'} />
-      <div className="metric-grid">
-        <MetricCard label="Settled" value={String(orders.filter((order) => order.payment_status === 'SETTLED').length)} detail="Completed sales" tone="cyan" />
-        <MetricCard label="Unpaid" value={String(orders.filter((order) => order.payment_status === 'UNPAID').length)} detail="Counter follow-up" tone="amber" />
-        <MetricCard label="Refunded" value={String(orders.filter((order) => order.payment_status === 'REFUNDED').length)} detail="Exception queue" />
-      </div>
+      <PageHeader eyebrow="COUNTER COLLECTION" title="Payments" />
       <article className="panel glass-panel table-panel">
+        <p className="muted">Orders still to be paid. For paid and cancelled orders, open Orders.</p>
         {orders.map((order) => (
-          <div className="payment-row" key={order.id}><div><strong>{order.order_number}</strong><span>{placeLabel(order)} · {formatDay(order.business_day)}</span></div><span className="status-chip">{order.payment_status}</span><strong>{formatMoney(order.total_minor)}</strong></div>
+          <div className="payment-row" key={order.id}>
+            <div><strong>{order.order_number}</strong><span>{placeLabel(order)} · {formatDay(order.business_day)}</span></div>
+            <strong>{formatMoney(order.amount_due_minor)} due</strong>
+            <Link className="primary-button" to={`/orders/${order.id}`} aria-label={`Take payment for ${order.order_number}`}>Take payment</Link>
+          </div>
         ))}
-        {orders.length === 0 && <p className="empty-state">No payment records.</p>}
+        <p className="empty-state" role="status">{message}</p>
       </article>
     </section>
   )
 }
 
-function CashierPaymentsPage({ user }: { user: User }) {
-  const [orders, setOrders] = useState<CashCollectionOrder[]>([])
-  const [message, setMessage] = useState('')
-  const [busyOrderId, setBusyOrderId] = useState<string | null>(null)
-  const tenderKeys = useRef<Record<string, string>>({})
-  const load = useCallback(async () => {
-    return await apiFetch<{ orders: CashCollectionOrder[] }>('/api/cash-collection', user)
-  }, [user])
-  useEffect(() => {
-    let active = true
-    void load().then((data) => {
-      if (active) setOrders(data.orders)
-    }).catch(() => {
-      if (active) setMessage('Could not load unpaid orders.')
-    })
-    return () => { active = false }
-  }, [load])
+// Asks for a reason before something that cannot be brought back.
+function ReasonForm({ title, note, returned, required, confirmLabel, keepLabel, busy, onConfirm, onClose }: {
+  title: string
+  note: string
+  returned?: string
+  required: boolean
+  confirmLabel: string
+  keepLabel: string
+  busy: boolean
+  onConfirm: (reason: string) => void
+  onClose: () => void
+}) {
+  const [reason, setReason] = useState('')
+  const input = useRef<HTMLInputElement>(null)
+  useEffect(() => { input.current?.focus() }, [])
+  return (
+    <form className="reason-form" onSubmit={(event) => { event.preventDefault(); onConfirm(reason) }}>
+      <strong>{title}</strong>
+      <p className="muted">{note}</p>
+      <label className="field-label">{required ? 'Reason' : 'Reason (optional)'}
+        <input ref={input} value={reason} onChange={(event) => setReason(event.target.value)} maxLength={200} pattern={required ? '.*\\S.*' : undefined} title="Write a short reason" required={required} />
+      </label>
+      {returned && <label className="check-label"><input type="checkbox" required />{returned}</label>}
+      <div className="button-row">
+        <button className="danger-button" type="submit" disabled={busy}>{confirmLabel}</button>
+        <button className="quiet-button" type="button" onClick={onClose} disabled={busy}>{keepLabel}</button>
+      </div>
+    </form>
+  )
+}
 
-  async function recordCash(order: CashCollectionOrder) {
-    if (order.amount_due_minor <= 0 || busyOrderId) return
-    const idempotencyKey = tenderKeys.current[order.id] ?? crypto.randomUUID()
-    tenderKeys.current[order.id] = idempotencyKey
-    setBusyOrderId(order.id)
+const orderProblems: Record<string, string> = {
+  AMOUNT_TOO_HIGH: 'That is more than what is still to pay. Nothing was recorded.',
+  ORDER_CANCELLED: 'This order is already cancelled. Nothing was recorded.',
+  MANAGER_REQUIRED: 'The kitchen has accepted this order or money was taken. Only a manager or owner can cancel it now.',
+  REASON_REQUIRED: 'The kitchen has accepted this order. Write a reason to cancel it.',
+  RETURN_MISMATCH: 'The payments on this order have changed. Check the amount, then try again.',
+}
+
+function OrderPage({ user, permissions }: { user: User; permissions: readonly string[] }) {
+  const { orderId } = useParams()
+  const [order, setOrder] = useState<OrderDetail | null>(null)
+  const [message, setMessage] = useState('')
+  const [amount, setAmount] = useState<string | null>(null)
+  const [asking, setAsking] = useState('')
+  const [busy, setBusy] = useState(false)
+  // The same key is sent until a payment is saved, so a retry cannot count twice.
+  const paymentKey = useRef(crypto.randomUUID())
+
+  const load = useCallback(() => apiFetch<{ order: OrderDetail }>(`/api/orders/${orderId}`, user)
+    .then((data) => { setOrder(data.order); return true })
+    .catch(() => false), [orderId, user])
+  useEffect(() => { void load().then((loaded) => { if (!loaded) setMessage('Could not load this order. Reload the page.') }) }, [load])
+
+  async function send<T>(path: string, body: object, done: (reply: T) => string) {
+    setBusy(true)
     setMessage('')
+    let result: string
+    let answered = true
     try {
-      await apiFetch(`/api/orders/${order.id}/tenders`, user, {
-        method: 'POST',
-        body: JSON.stringify({ tenderType: 'CASH', amountMinor: order.amount_due_minor, idempotencyKey }),
-      })
-      delete tenderKeys.current[order.id]
-      setMessage(`Cash recorded for ${order.order_number}.`)
-      try {
-        const data = await load()
-        setOrders(data.orders)
-      } catch {
-        setMessage(`Cash was recorded for ${order.order_number}, but the list could not be refreshed.`)
-      }
-    } catch {
-      setMessage('Cash was not recorded. You can safely retry.')
-    } finally {
-      setBusyOrderId(null)
+      result = done(await apiFetch<T>(`/api/orders/${orderId}${path}`, user, { method: 'POST', body: JSON.stringify(body) }))
+      setAsking('')
+    } catch (error) {
+      answered = error instanceof ApiError && error.status < 500
+      result = orderProblems[error instanceof ApiError ? error.code ?? '' : ''] ?? 'That was not accepted. Reload the page and try again.'
     }
+    const loaded = await load()
+    if (!answered) {
+      result = loaded
+        ? 'The connection dropped. This page now shows what was saved. Check it before you press again.'
+        : 'No answer from the server. Press the same button again. It will not be counted twice.'
+    } else if (!loaded) {
+      result += ' This page could not be refreshed. Reload it before you do anything else.'
+    }
+    setMessage(result)
+    setBusy(false)
+  }
+
+  if (!order) return <section><PageHeader eyebrow="ORDER" title="Order" /><p className="notice glass-panel" role="status">{message || 'Loading…'}</p></section>
+
+  const cancelled = order.order_status === 'CANCELLED'
+  const paidMinor = order.payments.reduce((sum, payment) => sum + (payment.state === 'SETTLED' ? payment.amount_minor : 0), 0)
+  const dueMinor = cancelled ? 0 : order.total_minor - paidMinor
+  const typed = amount ?? String(dueMinor / 100)
+  const isEarly = order.kitchen_status === 'NEW' && paidMinor === 0
+
+  function takePayment(tenderType: 'CASH' | 'UPI') {
+    const amountMinor = parseRupees(typed)
+    if (!amountMinor) return setMessage('Type the amount in rupees, such as 520 or 520.50.')
+    if (amountMinor > dueMinor) return setMessage(orderProblems.AMOUNT_TOO_HIGH)
+    void send<{ tenderType: string; amountMinor: number; duplicate?: boolean }>('/tenders', { tenderType, amountMinor, idempotencyKey: paymentKey.current }, (reply) => {
+      paymentKey.current = crypto.randomUUID()
+      setAmount(null)
+      const saved = `${tenderLabels[reply.tenderType]} ${formatMoney(reply.amountMinor)}`
+      return reply.duplicate ? `${saved} was already recorded. Nothing new was added.` : `${saved} recorded.`
+    })
   }
 
   return (
-    <section>
-      <PageHeader eyebrow="COUNTER COLLECTION" title="Cash payments" />
-      {message && <p className="notice glass-panel" role="status">{message}</p>}
-      <article className="panel glass-panel table-panel">
-        <p className="muted">Only record cash after it has been received. Card and UPI collection are not enabled.</p>
-        {orders.map((order) => (
-          <div className="payment-row" key={order.id}>
-            <div><strong>{order.order_number}</strong><span>{placeLabel(order)} · {formatDay(order.business_day)}</span></div>
-            <strong>{formatMoney(order.amount_due_minor)} due</strong>
-            <button className="primary-button" disabled={busyOrderId !== null} onClick={() => void recordCash(order)}>
-              {busyOrderId === order.id ? 'Recording…' : 'Record cash received'}
-            </button>
+    <section className="order-page">
+      <PageHeader eyebrow={`${placeLabel(order)} · ${formatTime(order.created_at, order.cafe.timezone)}`} title={`Order ${order.order_number}`} action={<Link className="quiet-button" to="/orders">All orders</Link>} />
+      {cancelled && <p className="notice glass-panel cancelled"><strong>Cancelled</strong>{order.cancel_reason && ` · ${order.cancel_reason}`}</p>}
+      <div className="order-layout">
+        <article className="panel glass-panel">
+          <div className="panel-heading"><h2>Items</h2><span className={`status-chip${cancelled ? ' cancelled' : ''}`}>{kitchenStatusLabels[order.kitchen_status] ?? order.kitchen_status}</span></div>
+          {order.items.map((item, index) => (
+            <div className="order-line" key={`${item.name}-${index}`}>
+              <span>{item.quantity} × {item.name}{item.addons.map((addon) => <small key={addon}>+ {addon}</small>)}</span>
+              <strong>{formatMoney(item.total_minor)}</strong>
+            </div>
+          ))}
+          <div className="cart-total">
+            {order.tax_minor > 0 && <><span>Tax</span><strong>{formatMoney(order.tax_minor)}</strong></>}
+            <span className="grand-total">Total</span><strong className="grand-total">{formatMoney(order.total_minor)}</strong>
           </div>
-        ))}
-        {orders.length === 0 && !message && <p className="empty-state">No unpaid orders need cash collection.</p>}
+        </article>
+
+        <article className="panel glass-panel">
+          <div className="panel-heading"><h2>Payment</h2><span className="status-chip">{paidMinor > 0 && dueMinor > 0 ? 'Part paid' : paymentLabel(order)}</span></div>
+          {order.payments.map((payment) => (
+            <div className="order-line" key={payment.id}>
+              <span>{tenderLabels[payment.tender_type]}<small>{payment.state === 'REFUNDED' ? `Undone · ${payment.undo_reason}` : formatTime(payment.created_at, order.cafe.timezone)}</small></span>
+              <strong className={payment.state === 'REFUNDED' ? 'undone' : undefined}>{formatMoney(payment.amount_minor)}</strong>
+              {payment.state === 'SETTLED' && permissions.includes('payments.tender.undo') && <button className="quiet-button" type="button" disabled={busy} onClick={() => setAsking(payment.id)} aria-label={`Undo ${tenderLabels[payment.tender_type]} ${formatMoney(payment.amount_minor)}`}>Undo</button>}
+              {asking === payment.id && (
+                <ReasonForm
+                  title={`Undo ${tenderLabels[payment.tender_type]} ${formatMoney(payment.amount_minor)}?`}
+                  note="Use this when the wrong payment was recorded. The order goes back to unpaid."
+                  required confirmLabel="Undo payment" keepLabel="Keep payment" busy={busy}
+                  onConfirm={(reason) => void send(`/tenders/${payment.id}/undo`, { reason }, () => 'Payment undone.')}
+                  onClose={() => setAsking('')}
+                />
+              )}
+            </div>
+          ))}
+          <div className="cart-total">
+            <span>Paid</span><strong>{formatMoney(paidMinor)}</strong>
+            <span className="grand-total">Still to pay</span><strong className="grand-total">{formatMoney(dueMinor)}</strong>
+          </div>
+          {dueMinor > 0 && (
+            <>
+              <label className="field-label">Amount in ₹
+                <input inputMode="decimal" autoComplete="off" value={typed} onChange={(event) => setAmount(event.target.value)} disabled={busy} />
+              </label>
+              <div className="button-row">
+                <button className="primary-button" type="button" disabled={busy} onClick={() => takePayment('CASH')}>Cash received</button>
+                <button className="primary-button" type="button" disabled={busy} onClick={() => takePayment('UPI')}>UPI received</button>
+              </div>
+              <p className="muted small-print">For part cash and part UPI, change the amount and record each part. UPI — recorded by staff, NOT verified by a gateway. Check the café's phone first.</p>
+            </>
+          )}
+        </article>
+      </div>
+
+      <article className="panel glass-panel order-actions">
+        <div role="status">{message && <p className="notice glass-panel">{message}</p>}</div>
+        <div className="button-row">
+          <button className="quiet-button" type="button" onClick={() => window.print()}>Print bill</button>
+          {!cancelled && (isEarly || permissions.includes('orders.cancel.any')) && <button className="quiet-button danger-text" type="button" disabled={busy} onClick={() => setAsking('cancel')}>Cancel order</button>}
+        </div>
+        {!cancelled && !isEarly && !permissions.includes('orders.cancel.any') && <p className="muted small-print">Only a manager or owner can cancel this order now.</p>}
+        {asking === 'cancel' && !cancelled && (
+          <ReasonForm
+            title={`Cancel order ${order.order_number}?`}
+            note="The kitchen will see it as cancelled. A cancelled order cannot be brought back."
+            returned={paidMinor > 0 ? `I have given back ${formatMoney(paidMinor)}` : undefined}
+            required={!isEarly} confirmLabel={`Cancel order ${order.order_number}`} keepLabel="Keep order" busy={busy}
+            onConfirm={(reason) => void send('/cancel', { reason, returnedMinor: paidMinor }, () => `Order ${order.order_number} is cancelled.${order.table_label ? ` ${order.table_label} stays busy until you clear it in Tables.` : ''}`)}
+            onClose={() => setAsking('')}
+          />
+        )}
       </article>
+      <Bill order={order} paidMinor={paidMinor} />
     </section>
+  )
+}
+
+// Hidden on screen. When printing, it is the only thing shown.
+function Bill({ order, paidMinor }: { order: OrderDetail; paidMinor: number }) {
+  const { cafe } = order
+  return (
+    <article className="bill">
+      <header>
+        <strong>{cafe.name}</strong>
+        <p>{cafe.address ?? cafe.outlet}</p>
+        {cafe.phone && <p>Phone: {cafe.phone}</p>}
+        {cafe.fssai && <p>FSSAI: {cafe.fssai}</p>}
+      </header>
+      <p className="bill-line"><strong>Bill {order.order_number}</strong><strong>{placeLabel(order)}</strong></p>
+      <p>{formatTime(order.created_at, cafe.timezone)}</p>
+      {order.order_status === 'CANCELLED' && <p className="bill-cancelled">CANCELLED</p>}
+      <div className="bill-items">
+        {order.items.map((item, index) => (
+          <p className="bill-line" key={`${item.name}-${index}`}>
+            <span>{item.quantity} × {item.name}{item.addons.map((addon) => <small key={addon}>+ {addon}</small>)}</span>
+            <span>{formatMoney(item.total_minor)}</span>
+          </p>
+        ))}
+      </div>
+      {order.tax_minor > 0 && <p className="bill-line"><span>Tax</span><span>{formatMoney(order.tax_minor)}</span></p>}
+      <p className="bill-line bill-total"><strong>Total</strong><strong>{formatMoney(order.total_minor)}</strong></p>
+      {order.payments.filter((payment) => payment.state === 'SETTLED').map((payment) => (
+        <p className="bill-line" key={payment.id}><span>Paid by {tenderLabels[payment.tender_type]}</span><span>{formatMoney(payment.amount_minor)}</span></p>
+      ))}
+      {order.order_status !== 'CANCELLED' && paidMinor < order.total_minor && <p className="bill-line"><strong>{paidMinor > 0 ? 'Still to pay' : 'Unpaid'}</strong><strong>{formatMoney(order.total_minor - paidMinor)}</strong></p>}
+      <footer>Thank you. Please visit again.</footer>
+    </article>
   )
 }
 
@@ -907,11 +1084,12 @@ function StaffApplication({ user, profile }: { user: User; profile: StaffProfile
           <Route path="/" element={<StaffRoute path="/" profile={profile}><OverviewPage user={user} /></StaffRoute>} />
           <Route path="/pos" element={<StaffRoute path="/pos" profile={profile}><POSPage user={user} /></StaffRoute>} />
           <Route path="/orders" element={<StaffRoute path="/orders" profile={profile}><OrdersPage user={user} /></StaffRoute>} />
+          <Route path="/orders/:orderId" element={<StaffRoute path="/orders" profile={profile}><OrderPage user={user} permissions={profile.permissions} /></StaffRoute>} />
           <Route path="/kds" element={<StaffRoute path="/kds" profile={profile}>{profile.permissions.includes('kds.transition') ? <KDSPage user={user} /> : <CashierKitchenPage user={user} />}</StaffRoute>} />
           <Route path="/menu" element={<StaffRoute path="/menu" profile={profile}><MenuPage user={user} canEdit={profile.permissions.includes('menu.write')} /></StaffRoute>} />
           <Route path="/pricing" element={<StaffRoute path="/pricing" profile={profile}><PricingPage /></StaffRoute>} />
           <Route path="/tables" element={<StaffRoute path="/tables" profile={profile}><TablesPage user={user} /></StaffRoute>} />
-          <Route path="/payments" element={<StaffRoute path="/payments" profile={profile}>{profile.permissions.includes('reports.financial.read') ? <OrdersAndPaymentsPage user={user} payments /> : <CashierPaymentsPage user={user} />}</StaffRoute>} />
+          <Route path="/payments" element={<StaffRoute path="/payments" profile={profile}><PaymentsPage user={user} /></StaffRoute>} />
           <Route path="/reports" element={<StaffRoute path="/reports" profile={profile}><ReportsPage user={user} /></StaffRoute>} />
           <Route path="/audit" element={<StaffRoute path="/audit" profile={profile}><AuditPage user={user} /></StaffRoute>} />
           <Route path="/staff-access" element={<StaffRoute path="/staff-access" profile={profile}><PlaceholderPage eyebrow="STAFF ACCESS" title="Staff access" description="Manage named staff and role assignments. Server authorization is active; invitation management is a later foundation step." /></StaffRoute>} />
