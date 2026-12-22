@@ -128,11 +128,11 @@ before(async () => {
     )
     await migrationClient.query(
       `INSERT INTO orders (
-         id, business_id, outlet_id, table_id, order_number, channel,
+         id, business_id, outlet_id, table_id, business_day, order_number, channel,
          subtotal_minor, tax_minor, total_minor
        ) VALUES
-         ($1, $2, $3, $4, 'H2A-A', 'COUNTER', 1000, 0, 1000),
-         ($5, $6, $7, $8, 'H2A-B', 'COUNTER', 1000, 0, 1000)`,
+         ($1, $2, $3, $4, '2026-01-01', 'H2A-A', 'DINE_IN', 1000, 0, 1000),
+         ($5, $6, $7, $8, '2026-01-01', 'H2A-B', 'DINE_IN', 1000, 0, 1000)`,
       [ids.orderA, ids.businessA, ids.outletA, ids.tableA,
        ids.orderB, ids.businessB, ids.outletB, ids.tableB],
     )
@@ -175,6 +175,7 @@ after(async () => {
     await migrationClient.query('DELETE FROM kitchen_tickets WHERE id = $1', [ids.ticketA])
     await migrationClient.query('DELETE FROM order_lines WHERE id = $1', [ids.lineA])
     await migrationClient.query('DELETE FROM orders WHERE id IN ($1, $2)', [ids.orderA, ids.orderB])
+    await migrationClient.query('DELETE FROM order_counters WHERE outlet_id IN ($1, $2)', [ids.outletA, ids.outletB])
     await migrationClient.query('DELETE FROM menu_items WHERE id = $1', [ids.itemA])
     await migrationClient.query('DELETE FROM menu_categories WHERE id = $1', [ids.categoryA])
     await migrationClient.query(
@@ -373,6 +374,83 @@ test('an add-on link needs one target from the same outlet, and the app can only
   )
 })
 
+test('the café day starts at 4 AM local time', async () => {
+  await migrationClient.query('BEGIN')
+  try {
+    await migrationClient.query(`UPDATE outlets SET timezone = 'Asia/Kolkata' WHERE id = $1`, [ids.outletA])
+    const day = async (moment) => (await migrationClient.query(
+      'SELECT outlet_business_day($1, $2)::text AS day', [ids.outletA, moment],
+    )).rows[0].day
+    assert.equal(await day('2027-01-15T03:59:59+05:30'), '2027-01-14')
+    assert.equal(await day('2027-01-15T04:00:00+05:30'), '2027-01-15')
+  } finally {
+    await migrationClient.query('ROLLBACK')
+  }
+})
+
+const NEXT_NUMBER_SQL = 'SELECT order_number FROM next_order_number($1, $2)'
+
+test('ten orders at the same moment get ten different numbers', async () => {
+  const pool = new pg.Pool({
+    connectionString: normalizeSslMode(process.env.TEST_DATABASE_URL),
+    connectionTimeoutMillis: 10000,
+    max: 10,
+  })
+  try {
+    const numbers = await Promise.all(Array.from({ length: 10 }, async () => (
+      await pool.query(NEXT_NUMBER_SQL, [ids.businessB, ids.outletB])
+    ).rows[0].order_number))
+    assert.deepEqual(numbers.sort(), [
+      '#001', '#002', '#003', '#004', '#005', '#006', '#007', '#008', '#009', '#010',
+    ])
+  } finally {
+    await pool.end()
+  }
+})
+
+test('a failed order leaves no gap, and numbers continue past 999', async () => {
+  const next = async () => (
+    await runtimeClient.query(NEXT_NUMBER_SQL, [ids.businessA, ids.outletA])
+  ).rows[0].order_number
+
+  await runtimeClient.query('BEGIN')
+  assert.equal(await next(), '#001')
+  await runtimeClient.query('ROLLBACK')
+  assert.equal(await next(), '#001')
+
+  await migrationClient.query('UPDATE order_counters SET last_number = 999 WHERE outlet_id = $1', [ids.outletA])
+  assert.equal(await next(), '#1000')
+})
+
+test('an order needs a place that fits it, and a number is used once a day', async () => {
+  await runtimeClient.query('BEGIN')
+  try {
+    const save = async (channel, tableId, day, number) => {
+      await runtimeClient.query('SAVEPOINT place')
+      try {
+        await runtimeClient.query(
+          `INSERT INTO orders (business_id, outlet_id, table_id, business_day, order_number, channel,
+             subtotal_minor, tax_minor, total_minor)
+           VALUES ($1, $2, $3, $4, $5, $6, 0, 0, 0)`,
+          [ids.businessA, ids.outletA, tableId, day, number, channel],
+        )
+        return 'saved'
+      } catch (error) {
+        await runtimeClient.query('ROLLBACK TO SAVEPOINT place')
+        return error.code
+      }
+    }
+    assert.equal(await save('DINE_IN', null, '2026-01-02', '#001'), '23514')
+    assert.equal(await save('TAKEAWAY', ids.tableA, '2026-01-02', '#001'), '23514')
+    assert.equal(await save('DINE_IN', ids.tableB, '2026-01-02', '#001'), '23503')
+    assert.equal(await save('DINE_IN', ids.tableA, '2026-01-02', '#001'), 'saved')
+    assert.equal(await save('TAKEAWAY', null, '2026-01-02', '#001'), '23505')
+    assert.equal(await save('TAKEAWAY', null, '2026-01-03', '#001'), 'saved')
+  } finally {
+    await runtimeClient.query('ROLLBACK')
+  }
+})
+
 test('all migrations apply cleanly on an empty database', async () => {
   const schemaName = `h2a_migration_${randomUUID().replaceAll('-', '')}`
   await migrationClient.query(`CREATE SCHEMA ${quoteIdentifier(schemaName)}`)
@@ -389,6 +467,7 @@ test('all migrations apply cleanly on an empty database', async () => {
       '004_tenant_scoping_and_runtime_role.sql',
       '005_menu_item_diet.sql',
       '006_menu_addons.sql',
+      '007_tables_and_order_numbers.sql',
     ]) {
       await migrationClient.query(
         readFileSync(join(migrationsDirectory, filename), 'utf8'),
