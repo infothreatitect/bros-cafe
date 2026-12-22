@@ -66,6 +66,20 @@ test('cashiers can manage table status and read kitchen tickets without transiti
   }
 })
 
+test('counter staff can take payments and cancel, but only managers and owners can undo a payment', () => {
+  const undo = '/orders/order-1/tenders/payment-1/undo'
+  for (const role of ['Business owner', 'Outlet manager', 'Cashier']) {
+    assert.equal(authorizeStaffEndpoint(role, 'GET', '/orders/order-1').allowed, true)
+    assert.equal(authorizeStaffEndpoint(role, 'POST', '/orders/order-1/tenders').allowed, true)
+    assert.equal(authorizeStaffEndpoint(role, 'POST', '/orders/order-1/cancel').allowed, true)
+    assert.equal(authorizeStaffEndpoint(role, 'POST', undo).allowed, role !== 'Cashier')
+    assert.equal(ROLE_PERMISSIONS[role].includes('orders.cancel.any'), role !== 'Cashier')
+  }
+  for (const [method, path] of [['GET', '/orders/order-1'], ['POST', '/orders/order-1/cancel'], ['POST', undo]]) {
+    assert.equal(authorizeStaffEndpoint('Kitchen staff', method, path).allowed, false)
+  }
+})
+
 test('QR issue and revoke permissions are restricted to owners and outlet managers', () => {
   for (const role of ['Business owner', 'Outlet manager']) {
     assert.equal(authorizeStaffEndpoint(role, 'POST', '/tables/table-1/qr').allowed, true)

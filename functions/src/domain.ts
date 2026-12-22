@@ -12,20 +12,45 @@ export function chooseAddons(offered: Addon[], ids: unknown): Addon[] | null {
   return chosen.length === ids.length ? chosen : null
 }
 
+export function isUuid(value: unknown): value is string {
+  return typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
+}
+
 // Dine-in needs a table, takeaway must not have one.
 export function isOrderPlace(channel: unknown, tableId: unknown) {
   return channel === 'DINE_IN' ? typeof tableId === 'string' && tableId !== '' : channel === 'TAKEAWAY' && tableId === undefined
 }
 
 const kitchenTransitions: Record<string, readonly string[]> = {
-  NEW: ['ACCEPTED', 'CANCELLED'],
-  ACCEPTED: ['PREPARING', 'CANCELLED'],
-  PREPARING: ['READY', 'CANCELLED'],
+  NEW: ['ACCEPTED'],
+  ACCEPTED: ['PREPARING'],
+  PREPARING: ['READY'],
   READY: ['SERVED'],
 }
 
 export function isAllowedKitchenTransition(from: string, to: string) {
   return kitchenTransitions[from]?.includes(to) ?? false
+}
+
+// Returns '' when no reason was given, and null when it is not usable text.
+export function cleanReason(value: unknown): string | null {
+  if (value === undefined) return ''
+  return typeof value === 'string' && value.trim().length <= 200 ? value.trim() : null
+}
+
+// Returns why an order cannot be cancelled, or null when it can.
+export function cancelRefusal(order: {
+  kitchenStatus: string
+  isManager: boolean
+  paidMinor: number
+  returnedMinor: number
+  reason: string
+}) {
+  if (order.kitchenStatus !== 'NEW' || order.paidMinor > 0) {
+    if (!order.isManager) return 'MANAGER_REQUIRED'
+    if (!order.reason) return 'REASON_REQUIRED'
+  }
+  return order.returnedMinor === order.paidMinor ? null : 'RETURN_MISMATCH'
 }
 
 export function calculateTaxMinor(lineSubtotal: number, taxRateBasisPoints: number) {

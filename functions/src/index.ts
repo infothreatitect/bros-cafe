@@ -2,11 +2,14 @@ import { getAuth } from 'firebase-admin/auth'
 import { initializeApp } from 'firebase-admin/app'
 import { onRequest } from 'firebase-functions/v2/https'
 import type { Request, Response } from 'express'
+import type { Pool, PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { assertRuntimeDatabaseRole, getDatabasePool } from './database'
-import { calculateOutletTaxMinor, chooseAddons, isAllowedKitchenTransition, isDiet, isOrderPlace, type Addon } from './domain'
+import { calculateOutletTaxMinor, cancelRefusal, chooseAddons, cleanReason, isAllowedKitchenTransition, isDiet, isOrderPlace, isUuid, type Addon } from './domain'
 import {
+  ACTIONS,
   authorizeStaffEndpoint,
+  hasAction,
   isPublicQrRoutesEnabled,
   isWithinAccessScope,
   resolveActiveMemberships,
@@ -142,12 +145,15 @@ async function getAccessContext(req: Request, res: Response, requestId: string):
   }
 }
 
-async function audit(context: AccessContext, requestId: string, action: string, entityType: string, entityId: string, metadata: object = {}) {
-  await getDatabasePool().query(
+async function audit(
+  context: AccessContext, requestId: string, action: string, entityType: string, entityId: string,
+  metadata: object = {}, reason: string | null = null, db: Pool | PoolClient = getDatabasePool(),
+) {
+  await db.query(
     `INSERT INTO audit_events
-       (actor_user_id, business_id, outlet_id, action, entity_type, entity_id, request_id, metadata)
-     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb)`,
-    [context.userId, context.businessId, context.outletId, action, entityType, entityId, requestId, JSON.stringify(metadata)],
+       (actor_user_id, business_id, outlet_id, action, entity_type, entity_id, request_id, metadata, reason)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9)`,
+    [context.userId, context.businessId, context.outletId, action, entityType, entityId, requestId, JSON.stringify(metadata), reason],
   )
 }
 
@@ -631,39 +637,70 @@ async function handleOrderCreate(req: Request, res: Response, requestId: string)
   }
 }
 
+interface OrderReply { status: number; body: Record<string, unknown> }
+
+interface LockedOrder { total_minor: number; order_status: string; kitchen_status: string; paid_minor: number }
+
+const refuse = (status: number, code: string): OrderReply => ({ status, body: { error: { code } } })
+
+// Runs `work` while the order is locked, so payments, kitchen steps and cancelling take turns.
+// A refusal undoes everything.
+async function withLockedOrder(
+  res: Response, requestId: string, context: AccessContext, orderId: string,
+  work: (client: PoolClient, order: LockedOrder) => Promise<OrderReply>,
+) {
+  const client = await getDatabasePool().connect()
+  try {
+    await client.query('BEGIN')
+    const order = await client.query(
+      `SELECT total_minor, order_status, kitchen_status FROM orders
+       WHERE id = $1 AND business_id = $2 AND outlet_id = $3 FOR UPDATE`,
+      [orderId, context.businessId, context.outletId],
+    )
+    let reply = refuse(404, 'NOT_FOUND')
+    if (order.rows[0]) {
+      // Read after the lock, so a payment that was just saved is counted.
+      const paid = await client.query(
+        `SELECT COALESCE(SUM(amount_minor), 0)::integer AS paid_minor FROM payment_allocations
+         WHERE order_id = $1 AND allocation_state = 'SETTLED'`,
+        [orderId],
+      )
+      reply = await work(client, { ...order.rows[0], ...paid.rows[0] })
+    }
+    await client.query(reply.status < 400 ? 'COMMIT' : 'ROLLBACK')
+    const { error, ...body } = reply.body as { error?: object }
+    res.status(reply.status).json(error ? { error: { ...error, request_id: requestId } } : { ...body, request_id: requestId })
+  } catch {
+    // The connection may be the thing that failed, so undoing can fail too.
+    await client.query('ROLLBACK').catch(() => undefined)
+    res.status(503).json({ error: { code: 'SERVER_UNAVAILABLE', request_id: requestId } })
+  } finally {
+    client.release()
+  }
+}
+
 async function handleTender(req: Request, res: Response, requestId: string, orderId: string | undefined) {
   const context = await getAccessContext(req, res, requestId)
-  if (!context || !orderId) return
+  if (!context) return
   const body = req.body as { tenderType?: string; amountMinor?: number; externalReference?: string; idempotencyKey?: string }
-  if (!body.tenderType || !['CASH', 'CARD', 'UPI', 'EXTERNAL'].includes(body.tenderType)
+  if (!isUuid(orderId) || !body.tenderType || !['CASH', 'CARD', 'UPI', 'EXTERNAL'].includes(body.tenderType)
       || !Number.isInteger(body.amountMinor) || (body.amountMinor ?? 0) <= 0 || !body.idempotencyKey) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
     return
   }
-  const pool = getDatabasePool()
-  const client = await pool.connect()
-  try {
-    await client.query('BEGIN')
-    const order = await client.query(
-      `SELECT id, total_minor FROM orders WHERE id = $1 AND business_id = $2 AND outlet_id = $3`,
-      [orderId, context.businessId, context.outletId],
+  await withLockedOrder(res, requestId, context, orderId, async (client, order) => {
+    const repeated = await client.query(
+      `SELECT tender_type, amount_minor FROM payment_allocations WHERE order_id = $1 AND idempotency_key = $2`,
+      [orderId, body.idempotencyKey],
     )
-    if (order.rowCount === 0) {
-      await client.query('ROLLBACK')
-      res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
-      return
+    if (repeated.rows[0]) {
+      const { tender_type: tenderType, amount_minor: amountMinor } = repeated.rows[0]
+      return { status: 200, body: { orderId, tenderType, amountMinor, settledMinor: order.paid_minor, duplicate: true } }
     }
-    const settled = await client.query(
-      `SELECT COALESCE(SUM(amount_minor), 0) AS settled FROM payment_allocations
-       WHERE order_id = $1 AND allocation_state = 'SETTLED'`,
-      [orderId],
-    )
-    const nextTotal = Number(settled.rows[0].settled) + body.amountMinor!
-    if (nextTotal > order.rows[0].total_minor) {
-      await client.query('ROLLBACK')
-      res.status(409).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
-      return
-    }
+    if (order.order_status === 'CANCELLED') return refuse(409, 'ORDER_CANCELLED')
+    const settledMinor = order.paid_minor + body.amountMinor!
+    if (settledMinor > order.total_minor) return refuse(409, 'AMOUNT_TOO_HIGH')
+
     await client.query(
       `INSERT INTO payment_allocations
          (order_id, tender_type, amount_minor, external_reference, actor_user_id, idempotency_key, business_id, outlet_id)
@@ -671,22 +708,123 @@ async function handleTender(req: Request, res: Response, requestId: string, orde
       [orderId, body.tenderType, body.amountMinor, body.externalReference ?? null, context.userId, body.idempotencyKey,
        context.businessId, context.outletId],
     )
-    if (nextTotal === order.rows[0].total_minor) {
-      await client.query(
-        `UPDATE orders SET payment_status = 'SETTLED', updated_at = now()
-         WHERE id = $1 AND business_id = $2 AND outlet_id = $3`,
-        [orderId, context.businessId, context.outletId],
-      )
+    if (settledMinor === order.total_minor) {
+      await client.query(`UPDATE orders SET payment_status = 'SETTLED', updated_at = now() WHERE id = $1`, [orderId])
     }
-    await client.query('COMMIT')
-    await audit(context, requestId, 'payment.tender.recorded', 'payment_allocation', orderId)
-    res.status(201).json({ orderId, settledMinor: nextTotal, request_id: requestId })
-  } catch {
-    await client.query('ROLLBACK')
-    res.status(503).json({ error: { code: 'SERVER_UNAVAILABLE', request_id: requestId } })
-  } finally {
-    client.release()
+    await audit(context, requestId, 'payment.tender.recorded', 'order', orderId,
+      { tenderType: body.tenderType, amountMinor: body.amountMinor }, null, client)
+    return { status: 201, body: { orderId, tenderType: body.tenderType, amountMinor: body.amountMinor, settledMinor } }
+  })
+}
+
+async function handleTenderUndo(req: Request, res: Response, requestId: string, orderId: string | undefined, paymentId: string | undefined) {
+  const context = await getAccessContext(req, res, requestId)
+  if (!context) return
+  const reason = cleanReason((req.body as { reason?: unknown }).reason)
+  if (!isUuid(orderId) || !isUuid(paymentId) || !reason) {
+    res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
+    return
   }
+  await withLockedOrder(res, requestId, context, orderId, async (client) => {
+    const payment = await client.query(
+      `SELECT tender_type, amount_minor, allocation_state FROM payment_allocations WHERE id = $1 AND order_id = $2`,
+      [paymentId, orderId],
+    )
+    if (!payment.rows[0]) return refuse(404, 'NOT_FOUND')
+    if (payment.rows[0].allocation_state === 'REFUNDED') return { status: 200, body: { orderId, duplicate: true } }
+
+    await client.query(
+      `UPDATE payment_allocations SET allocation_state = 'REFUNDED', undo_reason = $2 WHERE id = $1`,
+      [paymentId, reason],
+    )
+    await client.query(`UPDATE orders SET payment_status = 'UNPAID', updated_at = now() WHERE id = $1`, [orderId])
+    await audit(context, requestId, 'payment.tender.undone', 'order', orderId,
+      { paymentId, tenderType: payment.rows[0].tender_type, amountMinor: payment.rows[0].amount_minor }, reason, client)
+    return { status: 200, body: { orderId } }
+  })
+}
+
+async function handleOrderCancel(req: Request, res: Response, requestId: string, orderId: string | undefined) {
+  const context = await getAccessContext(req, res, requestId)
+  if (!context) return
+  const body = req.body as { reason?: unknown; returnedMinor?: unknown }
+  const reason = cleanReason(body.reason)
+  const returnedMinor = body.returnedMinor ?? 0
+  if (!isUuid(orderId) || reason === null || typeof returnedMinor !== 'number') {
+    res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
+    return
+  }
+  await withLockedOrder(res, requestId, context, orderId, async (client, order) => {
+    if (order.order_status === 'CANCELLED') return { status: 200, body: { orderId, duplicate: true } }
+    const refusal = cancelRefusal({
+      kitchenStatus: order.kitchen_status,
+      isManager: hasAction(context.role, ACTIONS.ordersCancelAny),
+      paidMinor: order.paid_minor,
+      returnedMinor,
+      reason,
+    })
+    if (refusal) return refuse(refusal === 'MANAGER_REQUIRED' ? 403 : 409, refusal)
+
+    await client.query(
+      `UPDATE payment_allocations SET allocation_state = 'REFUNDED', undo_reason = $2
+       WHERE order_id = $1 AND allocation_state = 'SETTLED'`,
+      [orderId, reason],
+    )
+    await client.query(
+      `UPDATE orders SET order_status = 'CANCELLED', kitchen_status = 'CANCELLED', cancel_reason = $2,
+              payment_status = CASE WHEN $3::integer > 0 THEN 'REFUNDED' ELSE payment_status END, updated_at = now()
+       WHERE id = $1`,
+      [orderId, reason || null, order.paid_minor],
+    )
+    await client.query(
+      `WITH ticket AS (
+         UPDATE kitchen_tickets SET status = 'CANCELLED', updated_at = now() WHERE order_id = $1 RETURNING id
+       )
+       INSERT INTO kitchen_events (ticket_id, from_status, to_status, actor_user_id, request_id, business_id, outlet_id)
+       SELECT id, $2, 'CANCELLED', $3, $4, $5, $6 FROM ticket`,
+      [orderId, order.kitchen_status, context.userId, requestId, context.businessId, context.outletId],
+    )
+    await audit(context, requestId, 'order.cancelled', 'order', orderId,
+      { kitchenStatus: order.kitchen_status, returnedMinor: order.paid_minor }, reason || null, client)
+    return { status: 200, body: { orderId } }
+  })
+}
+
+async function handleOrderDetail(req: Request, res: Response, requestId: string, orderId: string | undefined) {
+  const context = await getAccessContext(req, res, requestId)
+  if (!context) return
+  if (!isUuid(orderId)) {
+    res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
+    return
+  }
+  const result = await getDatabasePool().query(
+    `SELECT o.id, o.order_number, o.business_day::text, tables.label AS table_label, o.created_at,
+            o.order_status, o.payment_status, o.kitchen_status, o.cancel_reason,
+            o.subtotal_minor, o.tax_minor, o.total_minor,
+            json_build_object('name', b.name, 'outlet', outlets.name, 'timezone', outlets.timezone,
+              'address', outlets.address, 'phone', outlets.phone, 'fssai', outlets.fssai_number) AS cafe,
+            (SELECT COALESCE(json_agg(json_build_object(
+                'name', l.name_snapshot, 'quantity', l.quantity, 'total_minor', l.line_total_minor,
+                'addons', jsonb_path_query_array(l.modifier_snapshot, '$[*].name')
+              ) ORDER BY l.id), '[]'::json)
+             FROM order_lines l WHERE l.order_id = o.id) AS items,
+            (SELECT COALESCE(json_agg(json_build_object(
+                'id', p.id, 'tender_type', p.tender_type, 'amount_minor', p.amount_minor,
+                'state', p.allocation_state, 'undo_reason', p.undo_reason, 'created_at', p.created_at
+              ) ORDER BY p.created_at), '[]'::json)
+             FROM payment_allocations p WHERE p.order_id = o.id) AS payments
+     FROM orders o
+     JOIN businesses b ON b.id = o.business_id
+     JOIN outlets ON outlets.id = o.outlet_id
+     LEFT JOIN tables ON tables.id = o.table_id
+     WHERE o.id = $1 AND o.business_id = $2 AND o.outlet_id = $3`,
+    [orderId, context.businessId, context.outletId],
+  )
+  if (!result.rows[0]) {
+    res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
+    return
+  }
+  res.status(200).json({ order: result.rows[0], request_id: requestId })
 }
 
 async function handleKds(req: Request, res: Response, requestId: string) {
@@ -737,7 +875,7 @@ async function handleKdsTransition(req: Request, res: Response, requestId: strin
   const context = await getAccessContext(req, res, requestId)
   if (!context || !ticketId) return
   const body = req.body as { status?: string }
-  if (!body.status || !['ACCEPTED', 'PREPARING', 'READY', 'SERVED', 'CANCELLED'].includes(body.status)) {
+  if (!body.status || !['ACCEPTED', 'PREPARING', 'READY', 'SERVED'].includes(body.status)) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
     return
   }
@@ -745,6 +883,12 @@ async function handleKdsTransition(req: Request, res: Response, requestId: strin
   const client = await pool.connect()
   try {
     await client.query('BEGIN')
+    // The order is locked first, in the same order as when it is paid or cancelled.
+    await client.query(
+      `SELECT o.id FROM orders o JOIN kitchen_tickets t ON t.order_id = o.id
+       WHERE t.id = $1 AND o.business_id = $2 AND o.outlet_id = $3 FOR UPDATE OF o`,
+      [ticketId, context.businessId, context.outletId],
+    )
     const ticket = await client.query(
       `SELECT t.id, t.status, t.order_id FROM kitchen_tickets t
        JOIN orders o ON o.id = t.order_id
@@ -797,6 +941,7 @@ async function handleReportSummary(req: Request, res: Response, requestId: strin
        COUNT(*) FILTER (WHERE kitchen_status IN ('NEW', 'ACCEPTED', 'PREPARING'))::int AS active_kitchen,
        COUNT(*) FILTER (WHERE payment_status = 'UNPAID')::int AS unpaid_count
      FROM orders WHERE business_id = $1 AND outlet_id = $2
+       AND order_status <> 'CANCELLED'
        AND created_at >= now() - interval '24 hours'`,
     [context.businessId, context.outletId],
   )
@@ -859,8 +1004,14 @@ export const api = onRequest(async (req, res) => {
     await handleOrders(req, res, requestId)
   } else if (requestPath === '/orders' && req.method === 'POST') {
     await handleOrderCreate(req, res, requestId)
+  } else if (/^\/orders\/[^/]+$/.test(requestPath) && req.method === 'GET') {
+    await handleOrderDetail(req, res, requestId, requestPath.split('/').at(-1))
+  } else if (/^\/orders\/[^/]+\/cancel$/.test(requestPath) && req.method === 'POST') {
+    await handleOrderCancel(req, res, requestId, requestPath.split('/').at(-2))
   } else if (/^\/orders\/[^/]+\/tenders$/.test(requestPath) && req.method === 'POST') {
     await handleTender(req, res, requestId, requestPath.split('/').at(-2))
+  } else if (/^\/orders\/[^/]+\/tenders\/[^/]+\/undo$/.test(requestPath) && req.method === 'POST') {
+    await handleTenderUndo(req, res, requestId, requestPath.split('/').at(-4), requestPath.split('/').at(-2))
   } else if (requestPath === '/kds/tickets' && req.method === 'GET') {
     await handleKds(req, res, requestId)
   } else if (/^\/kds\/tickets\/[^/]+\/transitions$/.test(requestPath) && req.method === 'POST') {

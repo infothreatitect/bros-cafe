@@ -17,8 +17,8 @@ const timeoutMs = 30000;
 function expectedStatus(role, endpoint) {
   if (notBuiltYet.includes(endpoint.action)) return 404;
   if (!ROLE_PERMISSIONS[role].includes(endpoint.action)) return 403;
-  // Allowed writes are sent an invalid body: 400 proves access without saving.
-  return endpoint.method === "GET" ? 200 : 400;
+  // Allowed writes and the made-up order id are invalid: 400 proves access without saving.
+  return endpoint.method === "GET" && !endpoint.examplePath.includes("order-1") ? 200 : 400;
 }
 
 async function request(url, options, name) {

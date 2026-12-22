@@ -3,6 +3,8 @@ const assert = require('node:assert/strict')
 const {
   calculateOutletTaxMinor,
   calculateTaxMinor,
+  cancelRefusal,
+  cleanReason,
   chooseAddons,
   isAllowedKitchenTransition,
   isDiet,
@@ -10,9 +12,10 @@ const {
 } = require('../lib/domain.js')
 
 describe('kitchen ticket transitions', () => {
-  it('allows the next step and cancellation from active states', () => {
+  it('allows only the next step, because cancelling has its own rules', () => {
     assert.equal(isAllowedKitchenTransition('NEW', 'ACCEPTED'), true)
-    assert.equal(isAllowedKitchenTransition('PREPARING', 'CANCELLED'), true)
+    assert.equal(isAllowedKitchenTransition('NEW', 'CANCELLED'), false)
+    assert.equal(isAllowedKitchenTransition('PREPARING', 'CANCELLED'), false)
     assert.equal(isAllowedKitchenTransition('READY', 'SERVED'), true)
   })
 
@@ -59,6 +62,47 @@ describe('where an order is for', () => {
     assert.equal(isOrderPlace('TAKEAWAY', 'table-1'), false)
     assert.equal(isOrderPlace('COUNTER', undefined), false)
     assert.equal(isOrderPlace(undefined, 'table-1'), false)
+  })
+})
+
+describe('cancelling an order', () => {
+  const fresh = { kitchenStatus: 'NEW', isManager: false, paidMinor: 0, returnedMinor: 0, reason: '' }
+
+  it('lets any counter staff cancel an unpaid order the kitchen has not accepted', () => {
+    assert.equal(cancelRefusal(fresh), null)
+  })
+
+  it('needs a manager and a reason once the kitchen accepted it', () => {
+    for (const kitchenStatus of ['ACCEPTED', 'PREPARING', 'READY', 'SERVED']) {
+      assert.equal(cancelRefusal({ ...fresh, kitchenStatus, reason: 'Guest left' }), 'MANAGER_REQUIRED')
+      assert.equal(cancelRefusal({ ...fresh, kitchenStatus, isManager: true }), 'REASON_REQUIRED')
+      assert.equal(cancelRefusal({ ...fresh, kitchenStatus, isManager: true, reason: 'Guest left' }), null)
+    }
+  })
+
+  it('needs a manager, a reason and the exact money back once it was paid', () => {
+    const paid = { ...fresh, paidMinor: 52000, returnedMinor: 52000, reason: 'Guest left' }
+    assert.equal(cancelRefusal(paid), 'MANAGER_REQUIRED')
+    assert.equal(cancelRefusal({ ...paid, isManager: true, reason: '' }), 'REASON_REQUIRED')
+    assert.equal(cancelRefusal({ ...paid, isManager: true, returnedMinor: 20000 }), 'RETURN_MISMATCH')
+    assert.equal(cancelRefusal({ ...paid, isManager: true, returnedMinor: 0 }), 'RETURN_MISMATCH')
+    assert.equal(cancelRefusal({ ...paid, isManager: true }), null)
+  })
+
+  it('does not claim money was returned when none was taken', () => {
+    assert.equal(cancelRefusal({ ...fresh, returnedMinor: 52000 }), 'RETURN_MISMATCH')
+  })
+})
+
+describe('reasons', () => {
+  it('trims them, allows leaving one out, and refuses anything else', () => {
+    assert.equal(cleanReason('  Wrong button '), 'Wrong button')
+    assert.equal(cleanReason(undefined), '')
+    assert.equal(cleanReason('   '), '')
+    assert.equal(cleanReason('x'.repeat(200)).length, 200)
+    assert.equal(cleanReason('x'.repeat(201)), null)
+    assert.equal(cleanReason(null), null)
+    assert.equal(cleanReason(['Wrong button']), null)
   })
 })
 
