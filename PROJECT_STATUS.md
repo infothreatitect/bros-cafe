@@ -45,6 +45,13 @@
 - Changed quote creation to read `outlet_tax_settings`; tax is applied only when `is_enabled=true`, while order creation continues to use the quote's stored tax and total.
 - Simplified `database/set_environment_marker.sql` to a Neon SQL Editor-safe script without the optional `REVOKE` block.
 
+## Opening-day build
+
+- **M1, S0 tools — done.** `emulators:start`, clearer account-creation errors and `check:roles`, which signs in as all four roles and tests every server address.
+- **M1, S1 menu foundation — done in code.** Veg/non-veg marking (migration 005), menu import from `data/menu.csv`, outlet name and seven tables, updated Menu, POS and Tables screens.
+- Verified on a temporary local PostgreSQL 17, not on Neon: migrations 001-005, 7 database tests, both setup commands (preview, save, repeat, bad file) and 68 of 68 role checks. The Menu, POS and Tables screens were checked in a browser.
+- **Still to run on Neon by the owner:** `db:migrate`, `db:migrate:test`, `setup:outlet` and `import:menu`. See `docs/LOCAL_RUN_GUIDE.md`.
+
 ## Not included
 
 - Live dynamic pricing activation, production Razorpay payments, final CA-approved tax invoicing, and pilot hardware integration.
@@ -54,8 +61,10 @@
 
 ## Next
 
+- M2 add-ons: needs the real add-on list with prices, and which categories each applies to.
+- Then M3 POS with tables and order numbers, M4 payments and bill, M5 kitchen, M6 daily summary, M7 menu editor, M8 opening-day walkthrough.
 - Confirm the global Platform operator scope before expanding role administration.
 - Complete end-to-end browser test timing for cold-start Functions requests.
 - Continue pricing worker, loyalty ledger, and offline sync implementation.
 - Complete the Neon backup/restore drill and document RPO/RTO (requires Neon console/provider settings).
-- Run Node 22 locally for Firebase emulation using the new root `.nvmrc`.
+- Choose the cloud Functions runtime at deployment. Local tools use Node 24.

@@ -96,7 +96,7 @@ All paths are under `/api/v1`. Do not implement the proposed route changes until
 - `database/roles/verify_runtime_role.sql` grants `bros_app` to the owner login with `INHERIT FALSE` and `SET TRUE`, switches roles, checks denials, then resets and revokes the membership in one transaction.
 - `scripts/verify-runtime-login.mjs` connects with `DATABASE_URL` and checks the real runtime login's denials and positive table privileges. A failed check prints only its check name, never connection details or server messages. It is a manual checker and was not run.
 - `docs/H2_RUNBOOK.md` is the supported fresh-reset and test-branch setup order. It separates migration and runtime URLs, requires direct non-pooled migration/test URLs, runs the runtime-login checker after migrations, and defers demo-account provisioning to H3. Migrations are applied only by `npm run db:migrate`.
-- The root `.nvmrc` selects Node 22 to match the Functions package target.
+- The root `.nvmrc` selected Node 22 to match the Functions package target. Replaced by Node 24, see "Opening-day build decisions".
 
 ## H3 local account and emulator decisions
 
@@ -104,9 +104,33 @@ All paths are under `/api/v1`. Do not implement the proposed route changes until
 - The seed creates or updates the four named local accounts with random passwords. Passwords are written only to the git-ignored `.dev-accounts.local` file and are never printed.
 - The seed reads `MIGRATION_DATABASE_URL`, requires exactly one active demo business/outlet from migration 002, and does not create businesses or outlets.
 - Each provisioned user receives exactly one active membership. The seed deactivates prior active memberships, reactivates or inserts the intended membership, and writes one append-only audit event for each provision.
-- The emulator import/export folder is `.firebase/emulator-data`, which is git-ignored. The Functions emulator receives `DATABASE_URL` from the git-ignored `functions/.env`.
+- The emulator import/export folder is `.firebase/emulator-data`, which is git-ignored. The Functions emulator reads `DATABASE_URL` from the root `.env` (`functions/src/database.ts`); no `functions/.env` is needed.
 - Public QR routes remain disabled by default. The H3 run guide does not enable either public-route environment flag.
 - Quote creation reads `outlet_tax_settings`. The setting's rate applies only when `is_enabled=true`; otherwise tax is zero. Order creation continues to use the quote's stored subtotal, tax, and total.
+
+## Opening-day build decisions
+
+Agreed by the owner:
+
+- Node 24 locally. `functions/package.json` stays at Node 22 until the cloud runtime is chosen at deployment.
+- Veg/non-veg comes from the menu file. An unmarked item shows a "Not marked" warning; nothing is guessed. Colour is always paired with a text label.
+- Add-ons are one shared list linked to items, or to a whole category at once.
+- Dine-in orders pick one of the 7 real tables. Takeaway has no table.
+- UPI is shown as "UPI — recorded by staff, NOT verified by a gateway".
+- The kitchen screen refreshes every 5 seconds. The last step is `HANDED_OFF`, shown as "Handed over".
+- The daily summary uses the calendar day with a changeable 4 AM cutoff.
+- Order numbers are unique and restart each day, such as `#001`.
+- Cashier, manager or owner can cancel before the kitchen accepts. After that only manager or owner, with a required reason and an audit record.
+- Bills print through the browser. Menu editing extends the existing Menu page.
+- Development happens on the owner's laptop, not in the Codespace. Finished work goes to separate GitHub branches; `main` changes only when the owner agrees.
+
+Menu foundation:
+
+- `data/menu.csv` is a **sample** menu. The owner will replace it. Pasta markings were assumed to be veg.
+- `npm run import:menu` and `npm run setup:outlet` preview by default and save only with `--apply`. Each runs in one transaction and writes one audit event.
+- Items missing from the file are set to `PAUSED` and shown as "Hidden". Items are never deleted, because order lines refer to them.
+- An import does not change `SOLD_OUT`, but it does bring back a `PAUSED` item that is in the file. If staff can hide items by hand later (menu editor), that rule must be revisited.
+- The account seed finds the only active outlet instead of looking for the old demo names.
 
 ## Existing implementation notes from the remote baseline
 

@@ -1,0 +1,24 @@
+category,item,price_inr,notes
+Burgers,Chicken Burger Special,179,non-veg
+Burgers,Crispy Chicken Burger,159,non-veg
+Burgers,Chicken Smash Burger,189,non-veg
+Burgers,Paneer Burger,149,veg
+Burgers,Aloo Tikki Burger,99,veg
+Burgers,Nutty Rabbit Burger,159,non-veg
+Wraps and Frankie,Crispy Chicken Wrap,159,non-veg
+Wraps and Frankie,Paneer Wrap,139,veg
+Wraps and Frankie,Aloo Frankie,99,veg
+Pasta,White Sauce Pasta,179,veg
+Pasta,Red Sauce Pasta,169,veg
+Pasta,Pink Sauce Pasta,189,veg
+Pasta,Avocado Pasta,229,veg
+Sides,Classic Fries,89,veg
+Sides,Cheese Fries,129,veg
+Sides,Chicken Fries,169,non-veg
+Sides,Chicken Popcorn,149,non-veg
+Wings,BBQ Wings,199,non-veg
+Wings,Classic Wings,189,non-veg
+Wings,Crispy Wings,199,non-veg
+Drinks,Cold Coffee,119,veg
+Drinks,Oreo Shake,149,veg
+Drinks,Chocolate Shake,139,veg

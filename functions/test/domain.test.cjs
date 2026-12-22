@@ -4,6 +4,7 @@ const {
   calculateOutletTaxMinor,
   calculateTaxMinor,
   isAllowedKitchenTransition,
+  isDiet,
 } = require('../lib/domain.js')
 
 describe('kitchen ticket transitions', () => {
@@ -43,5 +44,13 @@ describe('paise tax arithmetic', () => {
       }),
       0,
     )
+  })
+})
+
+describe('veg and non-veg marking', () => {
+  it('accepts only the two known markings', () => {
+    assert.equal(isDiet('VEG'), true)
+    assert.equal(isDiet('NON_VEG'), true)
+    for (const value of ['veg', '', null, undefined, 1]) assert.equal(isDiet(value), false)
   })
 })

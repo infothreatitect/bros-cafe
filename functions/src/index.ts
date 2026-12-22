@@ -4,7 +4,7 @@ import { onRequest } from 'firebase-functions/v2/https'
 import type { Request, Response } from 'express'
 import { randomUUID } from 'node:crypto'
 import { assertRuntimeDatabaseRole, getDatabasePool } from './database'
-import { calculateOutletTaxMinor, isAllowedKitchenTransition } from './domain'
+import { calculateOutletTaxMinor, isAllowedKitchenTransition, isDiet } from './domain'
 import {
   authorizeStaffEndpoint,
   isPublicQrRoutesEnabled,
@@ -178,7 +178,7 @@ async function handleMenu(req: Request, res: Response, requestId: string) {
   const result = await getDatabasePool().query(
     `SELECT c.id AS category_id, c.name AS category_name, c.display_order,
             i.id, i.name, i.description, i.status, i.base_price_minor,
-            i.currency, i.tax_rate_basis_points, i.is_featured
+            i.currency, i.tax_rate_basis_points, i.is_featured, i.diet
      FROM menu_categories c
      LEFT JOIN menu_items i ON i.category_id = c.id
      WHERE c.business_id = $1 AND c.outlet_id = $2 AND c.is_active = true
@@ -201,6 +201,7 @@ async function handleMenu(req: Request, res: Response, requestId: string) {
         currency: row.currency,
         taxRateBasisPoints: row.tax_rate_basis_points,
         featured: row.is_featured,
+        diet: row.diet,
       })
     }
   }
@@ -222,7 +223,7 @@ async function handlePublicMenu(res: Response, requestId: string) {
   const result = await getDatabasePool().query(
     `SELECT c.id AS category_id, c.name AS category_name, c.display_order,
             i.id, i.name, i.description, i.status, i.base_price_minor,
-            i.currency, i.tax_rate_basis_points, i.is_featured
+            i.currency, i.tax_rate_basis_points, i.is_featured, i.diet
      FROM menu_categories c
      LEFT JOIN menu_items i ON i.category_id = c.id
      WHERE c.business_id = $1 AND c.outlet_id = $2 AND c.is_active = true
@@ -244,6 +245,7 @@ async function handlePublicMenu(res: Response, requestId: string) {
         currency: row.currency,
         taxRateBasisPoints: row.tax_rate_basis_points,
         featured: row.is_featured,
+        diet: row.diet,
       })
     }
   }
@@ -328,18 +330,19 @@ async function handlePublicQuote(req: Request, res: Response, requestId: string)
 async function handleMenuCreate(req: Request, res: Response, requestId: string) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
-  const body = req.body as { name?: string; description?: string; categoryId?: string; priceMinor?: number }
-  if (!body.name || !body.categoryId || !Number.isInteger(body.priceMinor) || (body.priceMinor ?? -1) < 0) {
+  const body = req.body as { name?: string; description?: string; categoryId?: string; priceMinor?: number; diet?: string }
+  if (!body.name || !body.categoryId || !Number.isInteger(body.priceMinor) || (body.priceMinor ?? -1) < 0
+      || (body.diet !== undefined && !isDiet(body.diet))) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
     return
   }
   const result = await getDatabasePool().query(
     `INSERT INTO menu_items
-       (business_id, outlet_id, category_id, name, description, status, base_price_minor)
-     SELECT $1, $2, id, $3, $4, 'AVAILABLE', $5
+       (business_id, outlet_id, category_id, name, description, status, base_price_minor, diet)
+     SELECT $1, $2, id, $3, $4, 'AVAILABLE', $5, $7
      FROM menu_categories WHERE id = $6 AND business_id = $1 AND outlet_id = $2
      RETURNING id`,
-    [context.businessId, context.outletId, body.name.trim(), body.description?.trim() ?? '', body.priceMinor, body.categoryId],
+    [context.businessId, context.outletId, body.name.trim(), body.description?.trim() ?? '', body.priceMinor, body.categoryId, body.diet ?? null],
   )
   if (result.rowCount === 0) {
     res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
@@ -352,8 +355,9 @@ async function handleMenuCreate(req: Request, res: Response, requestId: string) 
 async function handleMenuUpdate(req: Request, res: Response, requestId: string, itemId: string | undefined) {
   const context = await getAccessContext(req, res, requestId)
   if (!context || !itemId) return
-  const body = req.body as { status?: string; priceMinor?: number; name?: string }
-  if (body.status && !['AVAILABLE', 'PAUSED', 'SOLD_OUT'].includes(body.status)) {
+  const body = req.body as { status?: string; priceMinor?: number; name?: string; diet?: string }
+  if ((body.status && !['AVAILABLE', 'PAUSED', 'SOLD_OUT'].includes(body.status))
+      || (body.diet !== undefined && !isDiet(body.diet))) {
     res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
     return
   }
@@ -362,11 +366,12 @@ async function handleMenuUpdate(req: Request, res: Response, requestId: string, 
        status = COALESCE($3, status),
        base_price_minor = COALESCE($4, base_price_minor),
        name = COALESCE($5, name),
+       diet = COALESCE($7, diet),
        version = version + 1,
        updated_at = now()
      WHERE id = $1 AND business_id = $2 AND outlet_id = $6
      RETURNING id`,
-    [itemId, context.businessId, body.status ?? null, body.priceMinor ?? null, body.name ?? null, context.outletId],
+    [itemId, context.businessId, body.status ?? null, body.priceMinor ?? null, body.name ?? null, context.outletId, body.diet ?? null],
   )
   if (result.rowCount === 0) {
     res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
@@ -381,7 +386,8 @@ async function handleTables(req: Request, res: Response, requestId: string) {
   if (!context) return
   const result = await getDatabasePool().query(
     `SELECT id, label, capacity, status FROM tables
-     WHERE outlet_id = $1 AND business_id = $2 ORDER BY label`,
+     WHERE outlet_id = $1 AND business_id = $2
+     ORDER BY status = 'OUT_OF_SERVICE', label`,
     [context.outletId, context.businessId],
   )
   res.status(200).json({ tables: result.rows, request_id: requestId })

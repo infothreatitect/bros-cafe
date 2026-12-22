@@ -295,7 +295,11 @@ h2 { margin-bottom: 0; color: #f6fbfc; font-size: 1.08rem; letter-spacing: -.015
 .menu-item-card:hover { transform: translateY(-2px); border-color: rgba(118,234,218,.28); }
 .menu-item-card strong { font-size: .82rem; }
 .menu-item-card small { color: #77dacf; font-size: .78rem; font-weight: 800; }
-.item-symbol { display: grid; width: 2.25rem; height: 2.25rem; place-items: center; border-radius: .7rem; color: #8fe9db; background: rgba(82,199,181,.10); font-size: .65rem; font-weight: 900; }
+.diet-mark, .menu-manager-row .diet-mark { display: inline-flex; align-items: center; gap: .4rem; color: #b9cbd1; font-size: .72rem; font-weight: 700; }
+.diet-mark i { width: .7rem; height: .7rem; border: 2px solid currentColor; border-radius: 50%; }
+.diet-mark.veg i { border-color: #4fd18b; background: #4fd18b; }
+.diet-mark.non-veg i { border-color: #ff6b6b; background: #ff6b6b; }
+.menu-manager-row .diet-mark.unmarked, .diet-mark.unmarked { color: #ecb56d; }
 
 .cart-panel { min-height: 34rem; }
 .cart-lines { max-height: 15rem; margin: .75rem 0; overflow-y: auto; }
@@ -331,7 +335,8 @@ h2 { margin-bottom: 0; color: #f6fbfc; font-size: 1.08rem; letter-spacing: -.015
 .menu-manager-row div { display: grid; gap: .25rem; }
 .menu-manager-row div strong { font-size: .82rem; }
 .menu-manager-row div span { color: #7f969f; font-size: .68rem; }
-.status-button { min-height: 2.1rem; padding: .45rem .6rem; border: 1px solid transparent; border-radius: .55rem; cursor: pointer; font-size: .62rem; font-weight: 800; }
+.status-button { min-height: 2.75rem; padding: .45rem .6rem; border: 1px solid transparent; border-radius: .55rem; cursor: pointer; font-size: .62rem; font-weight: 800; }
+.status-button:disabled { cursor: default; }
 .status-button.available { color: #86dbc1; background: rgba(68,184,146,.09); }
 .status-button.blocked { color: #ecb56d; background: rgba(235,174,78,.09); }
 

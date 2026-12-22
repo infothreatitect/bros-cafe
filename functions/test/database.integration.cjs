@@ -323,7 +323,17 @@ test('bros_app cannot create or drop tables or change audit events', async () =>
   )
 })
 
-test('migrations 003 and 004 apply cleanly on an empty database', async () => {
+test('menu items accept only a known veg marking, or none', async () => {
+  const setDiet = (diet) => runtimeClient.query(
+    'UPDATE menu_items SET diet = $2 WHERE id = $1 RETURNING diet',
+    [ids.itemA, diet],
+  )
+  assert.equal((await setDiet('NON_VEG')).rows[0].diet, 'NON_VEG')
+  assert.equal((await setDiet(null)).rows[0].diet, null)
+  await assert.rejects(setDiet('MAYBE'), (error) => error?.code === '23514')
+})
+
+test('all migrations apply cleanly on an empty database', async () => {
   const schemaName = `h2a_migration_${randomUUID().replaceAll('-', '')}`
   await migrationClient.query(`CREATE SCHEMA ${quoteIdentifier(schemaName)}`)
   await migrationClient.query(
@@ -337,6 +347,7 @@ test('migrations 003 and 004 apply cleanly on an empty database', async () => {
       '002_operational_foundation.sql',
       '003_qr_token_scoping.sql',
       '004_tenant_scoping_and_runtime_role.sql',
+      '005_menu_item_diet.sql',
     ]) {
       await migrationClient.query(
         readFileSync(join(migrationsDirectory, filename), 'utf8'),

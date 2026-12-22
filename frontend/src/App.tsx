@@ -26,6 +26,7 @@ type MenuItem = {
   currency: string
   taxRateBasisPoints: number
   featured: boolean
+  diet: 'VEG' | 'NON_VEG' | null
 }
 type MenuCategory = { id: string; name: string; items: MenuItem[] }
 type CartLine = MenuItem & { quantity: number }
@@ -76,12 +77,20 @@ async function apiFetch<T>(path: string, user: User, options?: RequestInit): Pro
   return await response.json() as T
 }
 
+const menuStatusLabels: Record<string, string> = { AVAILABLE: 'Available', SOLD_OUT: 'Sold out', PAUSED: 'Hidden' }
+
 function formatMoney(minor: number) {
   return new Intl.NumberFormat('en-IN', {
     style: 'currency',
     currency: 'INR',
-    maximumFractionDigits: 0,
+    minimumFractionDigits: minor % 100 === 0 ? 0 : 2,
+    maximumFractionDigits: 2,
   }).format(minor / 100)
+}
+
+function DietMark({ diet }: { diet: MenuItem['diet'] }) {
+  const [tone, label] = diet === 'VEG' ? ['veg', 'Veg'] : diet === 'NON_VEG' ? ['non-veg', 'Non-veg'] : ['unmarked', 'Not marked']
+  return <span className={`diet-mark ${tone}`}><i aria-hidden="true" />{label}</span>
 }
 
 function LoginPage() {
@@ -285,7 +294,7 @@ function POSPage({ user }: { user: User }) {
           <div className="item-grid">
             {allItems.filter((item) => item.status === 'AVAILABLE').map((item) => (
               <button className="menu-item-card" key={item.id} type="button" onClick={() => addItem(item)}>
-                <span className="item-symbol">FX</span>
+                <DietMark diet={item.diet} />
                 <strong>{item.name}</strong>
                 <small>{formatMoney(item.priceMinor)}</small>
               </button>
@@ -454,7 +463,7 @@ function CashierKitchenPage({ user }: { user: User }) {
   )
 }
 
-function MenuPage({ user }: { user: User }) {
+function MenuPage({ user, canEdit }: { user: User; canEdit: boolean }) {
   const [categories, setCategories] = useState<MenuCategory[]>([])
   const [message, setMessage] = useState('')
   const load = useCallback(() => apiFetch<{ categories: MenuCategory[] }>('/api/menu', user), [user])
@@ -485,9 +494,9 @@ function MenuPage({ user }: { user: User }) {
             <div className="panel-heading"><div><p className="eyebrow">CATEGORY</p><h2>{category.name}</h2></div></div>
             {category.items.map((item) => (
               <div className="menu-manager-row" key={item.id}>
-                <div><strong>{item.name}</strong><span>{item.description || 'No description'}</span></div>
+                <div><strong>{item.name}</strong>{item.description && <span>{item.description}</span>}<DietMark diet={item.diet} /></div>
                 <strong>{formatMoney(item.priceMinor)}</strong>
-                <button className={item.status === 'AVAILABLE' ? 'status-button available' : 'status-button blocked'} onClick={() => void toggleItem(item)}>{item.status}</button>
+                <button className={item.status === 'AVAILABLE' ? 'status-button available' : 'status-button blocked'} type="button" aria-label={`${item.name}: ${menuStatusLabels[item.status] ?? item.status}`} disabled={!canEdit} onClick={() => void toggleItem(item)}>{menuStatusLabels[item.status] ?? item.status}</button>
               </div>
             ))}
           </article>
@@ -530,8 +539,8 @@ function TablesPage({ user }: { user: User }) {
         {tables.map((table) => (
           <article className="table-card glass-panel" key={table.id}>
             <div className="table-visual">{table.label}</div>
-            <div><p className="eyebrow">{table.status}</p><h2>{table.label}</h2><span>{table.capacity ?? 0} seats</span></div>
-            <button className="quiet-button" onClick={() => void updateTable(table)}>{table.status === 'AVAILABLE' ? 'Seat table' : 'Clear table'}</button>
+            <div><p className="eyebrow">{table.status.replaceAll('_', ' ')}</p><h2>{table.label}</h2><span>{table.capacity ? `${table.capacity} seats` : 'Seats not set'}</span></div>
+            <button className="quiet-button" onClick={() => void updateTable(table)}>{table.status === 'AVAILABLE' ? 'Seat table' : table.status === 'OUT_OF_SERVICE' ? 'Put back in service' : 'Clear table'}</button>
           </article>
         ))}
       </div>
@@ -802,7 +811,7 @@ function StaffApplication({ user, profile }: { user: User; profile: StaffProfile
           <Route path="/pos" element={<StaffRoute path="/pos" profile={profile}><POSPage user={user} /></StaffRoute>} />
           <Route path="/orders" element={<StaffRoute path="/orders" profile={profile}><OrdersPage user={user} /></StaffRoute>} />
           <Route path="/kds" element={<StaffRoute path="/kds" profile={profile}>{profile.permissions.includes('kds.transition') ? <KDSPage user={user} /> : <CashierKitchenPage user={user} />}</StaffRoute>} />
-          <Route path="/menu" element={<StaffRoute path="/menu" profile={profile}><MenuPage user={user} /></StaffRoute>} />
+          <Route path="/menu" element={<StaffRoute path="/menu" profile={profile}><MenuPage user={user} canEdit={profile.permissions.includes('menu.write')} /></StaffRoute>} />
           <Route path="/pricing" element={<StaffRoute path="/pricing" profile={profile}><PricingPage /></StaffRoute>} />
           <Route path="/tables" element={<StaffRoute path="/tables" profile={profile}><TablesPage user={user} /></StaffRoute>} />
           <Route path="/payments" element={<StaffRoute path="/payments" profile={profile}>{profile.permissions.includes('reports.financial.read') ? <OrdersAndPaymentsPage user={user} payments /> : <CashierPaymentsPage user={user} />}</StaffRoute>} />
