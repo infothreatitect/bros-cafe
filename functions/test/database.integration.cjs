@@ -455,6 +455,35 @@ test('an order needs a place that fits it, and a number is used once a day', asy
   }
 })
 
+test('the app can undo a payment only with a reason, and can never change its amount', async () => {
+  const change = async (set) => {
+    await runtimeClient.query('BEGIN')
+    try {
+      await runtimeClient.query(`UPDATE payment_allocations SET ${set} WHERE id = $1`, [ids.allocationA])
+      return 'saved'
+    } catch (error) {
+      return error.code
+    } finally {
+      await runtimeClient.query('ROLLBACK')
+    }
+  }
+  assert.equal(await change(`amount_minor = 1`), '42501')
+  assert.equal(await change(`tender_type = 'UPI'`), '42501')
+  assert.equal(await change(`allocation_state = 'REFUNDED'`), '23514')
+  assert.equal(await change(`allocation_state = 'REFUNDED', undo_reason = 'Wrong button'`), 'saved')
+})
+
+test('an FSSAI number has 14 digits', async () => {
+  await migrationClient.query('BEGIN')
+  try {
+    const save = (value) => migrationClient.query('UPDATE outlets SET fssai_number = $2 WHERE id = $1', [ids.outletA, value])
+    await save('12345678901234')
+    await assert.rejects(save('1234567890123'), { code: '23514' })
+  } finally {
+    await migrationClient.query('ROLLBACK')
+  }
+})
+
 test('all migrations apply cleanly on an empty database', async () => {
   const schemaName = `h2a_migration_${randomUUID().replaceAll('-', '')}`
   await migrationClient.query(`CREATE SCHEMA ${quoteIdentifier(schemaName)}`)
@@ -472,6 +501,7 @@ test('all migrations apply cleanly on an empty database', async () => {
       '005_menu_item_diet.sql',
       '006_menu_addons.sql',
       '007_tables_and_order_numbers.sql',
+      '008_payments_cancel_bill.sql',
     ]) {
       await migrationClient.query(
         readFileSync(join(migrationsDirectory, filename), 'utf8'),

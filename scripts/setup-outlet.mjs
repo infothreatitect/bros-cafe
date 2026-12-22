@@ -3,6 +3,8 @@ import { runOutletChange } from "./lib/outlet-change.mjs";
 const businessName = "THE FOOD EXCHANGE - BY BROS";
 const outletName = "Virar";
 const tableLabels = Array.from({ length: 7 }, (_, index) => `Table ${index + 1}`);
+// Printed on the bill. Fill these in, then run the setup again. An empty one is left as it is.
+const billDetails = { address: "", phone: "", fssai_number: "" };
 // Made by migration 002. Kept, because old test orders may point at them.
 const demoTableLabels = ["T1", "T2", "T3", "T4"];
 
@@ -23,6 +25,18 @@ await runOutletChange("outlet.setup", async (client, outlet) => {
       outletName,
     ]);
     changes.push(`Rename outlet ${outlet.outlet_name} to ${outletName}`);
+  }
+
+  if (billDetails.fssai_number && !/^\d{14}$/.test(billDetails.fssai_number)) {
+    throw new Error("The FSSAI number must have exactly 14 digits.");
+  }
+  for (const [column, value] of Object.entries(billDetails)) {
+    if (!value) continue;
+    const saved = await client.query(
+      `UPDATE outlets SET ${column} = $2 WHERE id = $1 AND ${column} IS DISTINCT FROM $2`,
+      [outlet.outlet_id, value],
+    );
+    if (saved.rowCount > 0) changes.push(`Set bill ${column} to ${value}`);
   }
 
   const added = await client.query(

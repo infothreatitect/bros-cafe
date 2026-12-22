@@ -171,6 +171,17 @@ try {
     throw new Error();
   }
 
+  if (!await runCheck("deny-change-payment-amount", () => assertDenied(
+    client,
+    "UPDATE public.payment_allocations SET amount_minor = amount_minor WHERE false",
+    "42501",
+  ))) {
+    throw new Error();
+  }
+  await runCheck("allow-undo-payment", () => client.query(
+    "UPDATE public.payment_allocations SET allocation_state = allocation_state, undo_reason = undo_reason WHERE false",
+  ));
+
   for (const [tableName, privilege] of requiredPrivileges) {
     await runCheck(
       `privilege-${tableName}-${privilege}`,
