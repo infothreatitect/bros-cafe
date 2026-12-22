@@ -53,7 +53,7 @@
 - **M2 add-ons — done in code.** Migration 006, `data/addons.csv` (sample list) loaded by `import:menu`, add-on choices in the POS cart, server-checked prices, and add-ons shown to the kitchen.
 - Fixed with M2: saving an order, a payment or a kitchen step failed after migration 004, because the business and outlet were not filled in.
 - M2 was also verified only on the temporary database: 8 database tests, 68 of 68 role checks, and full orders from POS to kitchen and cash.
-- **Still to run on Neon by the owner:** `db:migrate`, `db:migrate:test`, `setup:outlet` and `import:menu`. See `docs/LOCAL_RUN_GUIDE.md`.
+- **Applied on Neon on 2026-12-23:** migrations 005 and 006 on the development and test branches; café name, outlet name, seven tables, sample menu and add-ons on development. 8 database tests and 68 of 68 role checks pass there. No order has been placed on Neon yet.
 
 ## Not included
 

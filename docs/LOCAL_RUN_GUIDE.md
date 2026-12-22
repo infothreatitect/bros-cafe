@@ -83,6 +83,9 @@ npm run emulators:start
 The first start downloads Firebase's tools. Wait for **All emulators ready**
 and keep this window open.
 
+First close any VS Code window connected to a Codespace. It uses the same
+addresses, so the browser and the account tool could reach the Codespace instead.
+
 ## 5. Create the four test accounts
 
 In a **second** PowerShell window, with the app still running:
