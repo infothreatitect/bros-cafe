@@ -37,6 +37,10 @@ export function readMigrationDatabaseUrl() {
   return readDatabaseUrl("MIGRATION_DATABASE_URL");
 }
 
+export function readTestMigrationDatabaseUrl() {
+  return readDatabaseUrl("TEST_MIGRATION_DATABASE_URL");
+}
+
 export function normalizeSslMode(connectionString) {
   const connectionUrl = new URL(connectionString);
   const sslMode = connectionUrl.searchParams.get("sslmode");

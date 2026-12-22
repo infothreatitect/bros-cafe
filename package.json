@@ -2,8 +2,11 @@
   "scripts": {
     "check:db": "node scripts/check-db.mjs",
     "db:migrate": "node scripts/migrate.mjs",
+    "db:migrate:test": "node scripts/migrate.mjs --test",
     "provision:demo-owner": "node scripts/provision-demo-owner.mjs",
+    "emulators:start": "node scripts/start-emulators.mjs",
     "provision:dev-accounts": "node scripts/seed-dev-accounts.mjs",
+    "check:roles": "npm run build:functions && node scripts/check-roles.mjs",
     "build:frontend": "npm run build --prefix frontend",
     "test:frontend": "npm test --prefix frontend",
     "lint:frontend": "npm run lint --prefix frontend",

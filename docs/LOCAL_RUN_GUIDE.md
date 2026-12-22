@@ -1,143 +1,140 @@
 # Local run guide
 
-This guide starts the café app on your own computer or in GitHub Codespaces.
-It uses only the local Firebase Emulator Suite and the local database settings.
-It does not use Neon or a live Firebase project.
+This guide starts the café app on your Windows laptop. Type the commands in
+PowerShell, inside the `bros-cafe` folder. The sign-in accounts live only on
+your laptop. The menu and orders live in the Neon development database.
 
-## 1. Use Node.js 22
+## 1. One-time setup
 
-Open a Bash terminal in the project folder (`/workspaces/bros-cafe` in
-Codespaces).
+Install **Node.js 24**, then check it. The answer should begin with `v24`.
 
-```bash
-nvm install 22
-nvm use 22
+```powershell
 node --version
 ```
 
-The version printed by `node --version` should begin with `v22`.
+Install the project's packages:
 
-## 2. Install dependencies
-
-```bash
+```powershell
 npm ci
 npm ci --prefix functions
 npm ci --prefix frontend
 ```
 
-## 3. Build the app
+`npm ci --prefix functions` may warn that it wants Node 22. That is expected:
+22 is what the cloud will use, and 24 works on the laptop.
 
-Run both builds:
+Copy `.env.example` to `.env` and fill in the four Neon addresses yourself.
+Never paste them into a chat, and never commit this file.
 
-```bash
+- `MIGRATION_DATABASE_URL`: development branch, owner login
+- `DATABASE_URL`: development branch, `bros_app` login
+- `TEST_MIGRATION_DATABASE_URL`: test branch, owner login
+- `TEST_DATABASE_URL`: test branch, `bros_app` login
+
+Everything reads this one file. A separate `functions/.env` is not needed.
+
+## 2. Update the database
+
+Run this after every update of the code. It is safe to repeat.
+
+```powershell
+npm run db:migrate
+```
+
+## 3. Set the café name, tables and menu
+
+Each command first shows a **preview** and saves nothing:
+
+```powershell
+npm run setup:outlet
+npm run import:menu
+```
+
+If the preview looks right, save it:
+
+```powershell
+npm run setup:outlet -- --apply
+npm run import:menu -- --apply
+```
+
+`setup:outlet` sets the business name, the outlet name and Table 1 to Table 7,
+and takes the four demo tables out of service.
+
+`import:menu` makes the menu match `data/menu.csv`:
+
+- Edit the file in Excel or VS Code and keep the heading line. `notes` is `veg`,
+  `non-veg` or empty. An empty one shows as "Not marked" in the app.
+- Changed prices and markings are updated. Items marked sold out stay sold out.
+- An item missing from the file is **hidden, not deleted**, because old orders
+  still point at it. Put it back in the file to show it again.
+- Changing an item's name in the file hides the old item and adds a new one.
+- If a line has a mistake, the line number is shown and nothing is saved.
+
+## 4. Build and start the app
+
+```powershell
 npm run build:functions
 npm run build:frontend
+npm run emulators:start
 ```
 
-The frontend build writes the Hosting files to `web/`.
+The first start downloads Firebase's tools. Wait for **All emulators ready**
+and keep this window open.
 
-## 4. Set local database environment values
+## 5. Create the four test accounts
 
-The project root `.env` is git-ignored. It must contain
-`MIGRATION_DATABASE_URL` for the account seed script.
+In a **second** PowerShell window, with the app still running:
 
-The Functions emulator also needs `DATABASE_URL`. Create the git-ignored file
-`functions/.env` and put this one line in it:
-
-```text
-DATABASE_URL=<your local DATABASE_URL>
+```powershell
+npm run provision:dev-accounts
 ```
 
-Do not paste the connection string into chat or commit it. The Firebase CLI
-loads `functions/.env` for the Functions emulator, and the Functions code reads
-only `DATABASE_URL`.
+The passwords are saved in `.dev-accounts.local`, which Git ignores. Running the
+command again makes new passwords.
 
-## 5. Start the local emulators
+## 6. Open the app
 
-Create the ignored emulator import/export folder, then run the exact command:
+Open `http://127.0.0.1:5000` and sign in with an email and password from
+`.dev-accounts.local`. The first page after a start can take several seconds.
 
-```bash
-mkdir -p .firebase/emulator-data
-npx firebase-tools emulators:start --only auth,functions,hosting --project demo-bros-cafe --import .firebase/emulator-data --export-on-exit .firebase/emulator-data
+| Account | Role | An address that must say "Access denied" |
+| --- | --- | --- |
+| `owner@test.local` | Business owner | `/station-access` |
+| `manager@test.local` | Outlet manager | `/pricing` |
+| `cashier@test.local` | Cashier | `/reports` |
+| `kitchen@test.local` | Kitchen staff | `/pos` |
+
+## 7. Check every role automatically
+
+With the app running and the accounts created:
+
+```powershell
+npm run check:roles
 ```
 
-The import/export folder is ignored by Git. Auth accounts are saved there when
-the emulator stops, so they survive later restarts.
+It signs in as each role, tries every server address and ends with PASS or FAIL.
+It saves no menu, order or payment. The two QR addresses expect 404 because they
+are not built yet.
 
-Keep this terminal open. The emulator UI is at port `4000`, Hosting at `5000`,
-Functions at `5001`, and Auth at `9099`.
+## 8. Stop the app
 
-## 6. Seed the four local accounts
+Press `Ctrl+C` **once** in the first window and wait. The accounts are saved for
+next time. Pressing it twice can lose them; if so, repeat step 5.
 
-In a second Bash terminal, run:
+## 9. Tests
 
-```bash
-FIREBASE_AUTH_EMULATOR_HOST=127.0.0.1:9099 GCLOUD_PROJECT=demo-bros-cafe npm run provision:dev-accounts
+```powershell
+npm run test:scripts
+npm test --prefix functions
+npm run test:frontend
 ```
 
-The seed script:
+The database tests use only the Neon **test** branch. Update that branch first:
 
-- refuses to run unless the Auth emulator host is set and the project id starts
-  with `demo-`;
-- creates or updates only the four local accounts;
-- reads `MIGRATION_DATABASE_URL` from the root `.env`;
-- uses the existing demo business and outlet without creating duplicates;
-- writes random passwords to the git-ignored `.dev-accounts.local` file.
+```powershell
+npm run db:migrate:test
+$env:ALLOW_DB_TESTS = '1'; npm run test:db --prefix functions
+```
 
-The script never prints passwords or connection strings. It is safe to rerun.
-Open `.dev-accounts.local` in the editor to read the four passwords.
-
-## 7. Open the Codespaces ports
-
-In the Codespaces **Ports** tab, forward these ports and keep them private:
-
-- `5000` — the web app
-- `4000` — Emulator UI
-- `5001` — Functions emulator
-- `9099` — Auth emulator
-
-Open the forwarded `5000` address in your browser.
-
-## 8. Sign in
-
-Use one email and password from `.dev-accounts.local`:
-
-- `owner@test.local` — Business owner
-- `manager@test.local` — Outlet manager
-- `cashier@test.local` — Cashier
-- `kitchen@test.local` — Kitchen staff
-
-After sign-in, the app opens on the Overview screen. The navigation shown
-depends on the role.
-
-## 9. Manual role checks
-
-For each role, sign out after the check. Type the forbidden address in the
-browser address bar, not in a search box.
-
-| Role | Expected landing and navigation | Forbidden address to type | Expected result |
-| --- | --- | --- | --- |
-| Business owner | Overview; POS, Orders, Kitchen display, Menu, Pricing, Tables, Payments, Reports, Staff access, Business settings, Outlet access, My permissions, and Audit log | `/station-access` | Access denied |
-| Outlet manager | Overview; POS, Orders, Kitchen display, Menu, Tables, Payments, Reports, Outlet access, My permissions, and Audit log | `/pricing` | Access denied |
-| Cashier | Overview; POS, Orders, Kitchen display, Menu, Tables, Payments, and My permissions | `/reports` | Access denied |
-| Kitchen staff | Overview; Kitchen display, My permissions, and Station access | `/pos` | Access denied |
-
-For every role:
-
-1. Sign in with the correct email and password.
-2. Confirm the landing screen and navigation match the table.
-3. Type the forbidden address and confirm **Access denied** appears.
-4. Sign out.
-5. Sign in with the same email but a wrong password.
-6. Confirm sign-in is rejected.
-
-## 10. Public QR routes
-
-Public QR routes remain off. Do not set
-`PUBLIC_QR_ROUTES_ENABLED=true` or
-`VITE_PUBLIC_QR_ROUTES_ENABLED=true`.
-
-## 11. Stop the emulators
-
-In the emulator terminal, press `Ctrl+C`. The Auth emulator exports its data to
-`.firebase/emulator-data` because `--export-on-exit` is set.
+Public QR ordering stays off. Do not set `PUBLIC_QR_ROUTES_ENABLED` or
+`VITE_PUBLIC_QR_ROUTES_ENABLED`.

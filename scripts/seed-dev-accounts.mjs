@@ -8,10 +8,9 @@ import {
   normalizeSslMode,
   readMigrationDatabaseUrl,
 } from "./lib/database-url.mjs";
+import { demoProjectId, localEmulatorUrl } from "./lib/dev-accounts.mjs";
 
 const { Client } = pg;
-const projectId = process.env.GCLOUD_PROJECT ?? "demo-bros-cafe";
-const emulatorHost = process.env.FIREBASE_AUTH_EMULATOR_HOST;
 const passwordFile = fileURLToPath(
   new URL("../.dev-accounts.local", import.meta.url),
 );
@@ -43,12 +42,21 @@ const accounts = [
   },
 ];
 
-function requireSafeLocalEnvironment() {
-  if (!emulatorHost) {
-    throw new Error("FIREBASE_AUTH_EMULATOR_HOST must be set.");
-  }
-  if (!projectId.startsWith("demo-")) {
-    throw new Error("The Firebase project id must start with demo-. ");
+// Only messages written in this project are printed. Other errors can contain
+// connection details, so only their short code is shown.
+class SeedError extends Error {}
+
+function describeFailure(error) {
+  if (error instanceof SeedError) return error.message;
+  return `Unexpected error (${error?.code ?? error?.name ?? "unknown"}).`;
+}
+
+async function step(failureMessage, action) {
+  try {
+    return await action();
+  } catch (error) {
+    if (error instanceof SeedError) throw error;
+    throw new SeedError(`${failureMessage} ${describeFailure(error)}`);
   }
 }
 
@@ -56,7 +64,7 @@ function generatePassword() {
   return randomBytes(18).toString("base64url");
 }
 
-async function provisionAuthAccounts() {
+async function provisionAuthAccounts(projectId) {
   const app = initializeApp({ projectId }, "dev-account-seeding");
   const auth = getAuth(app);
   const provisioned = [];
@@ -94,9 +102,9 @@ async function provisionAuthAccounts() {
   }
 }
 
-async function provisionDatabaseAccounts(provisioned) {
+async function provisionDatabaseAccounts(connectionString, provisioned) {
   const client = new Client({
-    connectionString: normalizeSslMode(readMigrationDatabaseUrl()),
+    connectionString,
     connectionTimeoutMillis: 10000,
   });
   let transactionStarted = false;
@@ -110,13 +118,13 @@ async function provisionDatabaseAccounts(provisioned) {
       `SELECT b.id AS business_id, o.id AS outlet_id
        FROM businesses b
        JOIN outlets o ON o.business_id = b.id
-       WHERE b.name = 'Bro''s Cafe Demo'
-         AND b.status = 'active'
-         AND o.name = 'Main Cafe'
+       WHERE b.status = 'active'
          AND o.status = 'active'`,
     );
     if (demo.rowCount !== 1) {
-      throw new Error("Expected one active demo business and outlet.");
+      throw new SeedError(
+        `Expected one active outlet in the database but found ${demo.rowCount}. Run npm run db:migrate first.`,
+      );
     }
 
     const businessId = demo.rows[0].business_id;
@@ -227,17 +235,34 @@ async function writePasswordFile(provisioned) {
   await chmod(passwordFile, 0o600);
 }
 
-requireSafeLocalEnvironment();
-
-let provisioned;
-try {
-  provisioned = await provisionAuthAccounts();
-  await provisionDatabaseAccounts(provisioned);
-  await writePasswordFile(provisioned);
-  console.log("Local test accounts provisioned.");
-} catch {
-  console.error(
-    "Local account provisioning failed. No connection details or passwords were printed.",
+async function main() {
+  const projectId = demoProjectId();
+  // firebase-admin only talks to the emulator when this variable is set.
+  process.env.FIREBASE_AUTH_EMULATOR_HOST ??= "127.0.0.1:9099";
+  localEmulatorUrl(
+    process.env.FIREBASE_AUTH_EMULATOR_HOST,
+    "FIREBASE_AUTH_EMULATOR_HOST",
   );
+  // Read this first, so a missing .env is reported before anything changes.
+  const connectionString = normalizeSslMode(readMigrationDatabaseUrl());
+
+  const provisioned = await step(
+    "Could not create the sign-in accounts. Is npm run emulators:start running?",
+    () => provisionAuthAccounts(projectId),
+  );
+  // Save passwords before the database step, so they always match the emulator.
+  await step("Could not write .dev-accounts.local.", () =>
+    writePasswordFile(provisioned),
+  );
+  await step("Could not save the staff roles in the database.", () =>
+    provisionDatabaseAccounts(connectionString, provisioned),
+  );
+}
+
+try {
+  await main();
+  console.log("Local test accounts provisioned.");
+} catch (error) {
+  console.error(`Local account provisioning failed. ${error.message}`);
   process.exitCode = 1;
 }

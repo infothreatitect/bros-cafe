@@ -5,9 +5,11 @@ import pg from "pg";
 import {
   normalizeSslMode,
   readMigrationDatabaseUrl,
+  readTestMigrationDatabaseUrl,
 } from "./lib/database-url.mjs";
 
 const { Client } = pg;
+const useTestBranch = process.argv.includes("--test");
 const migrationsDirectory = fileURLToPath(new URL("../migrations/", import.meta.url));
 const migrationFiles = readdirSync(migrationsDirectory)
   .filter((file) => /^\d+_[a-z0-9_-]+\.sql$/i.test(file))
@@ -22,7 +24,9 @@ if (migrationFiles.length === 0) {
 
   try {
     client = new Client({
-      connectionString: normalizeSslMode(readMigrationDatabaseUrl()),
+      connectionString: normalizeSslMode(
+        useTestBranch ? readTestMigrationDatabaseUrl() : readMigrationDatabaseUrl(),
+      ),
       connectionTimeoutMillis: 10000,
     });
     await client.connect();
