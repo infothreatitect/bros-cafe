@@ -74,7 +74,7 @@
 - The final menu and add-on list, when the client provides them.
 - The café's address, phone and 14-digit FSSAI number for the bill, in `scripts/setup-outlet.mjs`. The FSSAI number should be there before opening day.
 - The client confirms the FSSAI rule, and their CA checks the bill.
-- M5 kitchen, M6 daily summary, M7 menu editor, M8 opening-day walkthrough.
+- M6 daily summary, M7 menu editor, M8 opening-day walkthrough (on the café's own tablet, with sound).
 - Confirm the global Platform operator scope before expanding role administration.
 - Complete end-to-end browser test timing for cold-start Functions requests.
 - Continue pricing worker, loyalty ledger, and offline sync implementation.
