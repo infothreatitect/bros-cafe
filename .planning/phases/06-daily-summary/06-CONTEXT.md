@@ -27,7 +27,7 @@ The owner and the outlet manager can close the day: how much was sold, how much 
 - **D-09:** The page shows the cash kept, with the words "Add the change you started the day with. That is what should be in the drawer."
 
 ### Things to check
-- **D-10:** A list of that day's cancelled orders, undone payments and unpaid orders. Each line has the amount and opens the order. Cancelled and undone lines also show the time, the reason and who did it.
+- **D-10:** A list of that day's cancelled orders, undone payments and unpaid orders. Each line has the amount and opens the order. Cancelled and undone lines also show the time, the reason and who did it (their sign-in email, because no names are stored).
 - **D-11:** A day with nothing to check says so.
 
 ### Overview page
