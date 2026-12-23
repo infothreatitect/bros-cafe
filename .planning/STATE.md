@@ -22,8 +22,8 @@ See: .planning/PROJECT.md (updated 2026-12-23)
 
 Phase: 8 of 8 (Opening-day walkthrough)
 Plan: 0 of TBD in current phase
-Status: Phase 7 done, Phase 8 not planned yet
-Last activity: 2026-12-23 - Menu editor built and checked
+Status: Phase 8 design written, waiting for the owner's approval
+Last activity: 2026-12-23 - Opening-day practice planned
 
 Progress: [███████░░░] 75%
 

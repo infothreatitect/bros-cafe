@@ -43,5 +43,8 @@ M1 to M4 were finished before GSD was added, so the phases here start at 5 and k
 **Goal**: Staff finish a full practice day on the real tablet, phones and printer
 **Depends on**: Phase 7
 **Success Criteria** (what must be TRUE):
-  1. A practice day runs from first order to daily summary with no wrong totals
-**Plans**: TBD
+  1. The app runs online, and only the café's own staff can sign in
+  2. A practice day runs from first order to daily summary with no wrong totals
+**Plans**: 2 plans
+- [ ] 08-01: Put the app online
+- [ ] 08-02: Practice day on the real devices
