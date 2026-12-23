@@ -8,6 +8,7 @@ const {
   cleanReason,
   chooseAddons,
   isAllowedKitchenTransition,
+  isDay,
   isDiet,
   isOrderPlace,
 } = require('../lib/domain.js')
@@ -35,6 +36,15 @@ describe('kitchen list for a cashier', () => {
       cashierTicket({ id: 'ticket-1', order_number: '#001', table_label: null, status: 'NEW', waiting_minutes: 3, done: false, items, note: 'x' }),
       { order_number: '#001', table_label: null, status: 'NEW', done: false, items },
     )
+  })
+})
+
+describe('choosing a day for the summary', () => {
+  it('accepts only real dates', () => {
+    for (const day of ['2026-12-23', '2028-02-29']) assert.equal(isDay(day), true, day)
+    for (const day of ['2026-02-29', '2026-13-01', '0002-12-23', '23-12-2026', '2026-12-23T00:00', '', null, undefined, ['2026-12-23']]) {
+      assert.equal(isDay(day), false, String(day))
+    }
   })
 })
 

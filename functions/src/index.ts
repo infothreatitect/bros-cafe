@@ -5,7 +5,7 @@ import type { Request, Response } from 'express'
 import type { Pool, PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { assertRuntimeDatabaseRole, getDatabasePool } from './database'
-import { calculateOutletTaxMinor, cancelRefusal, cashierTicket, chooseAddons, cleanReason, isAllowedKitchenTransition, isDiet, isOrderPlace, isUuid, kitchenTicketsQuery, type Addon } from './domain'
+import { calculateOutletTaxMinor, cancelRefusal, cashierTicket, chooseAddons, cleanReason, daySummaryQuery, isAllowedKitchenTransition, isDay, isDiet, isOrderPlace, isUuid, kitchenTicketsQuery, type Addon } from './domain'
 import {
   ACTIONS,
   authorizeStaffEndpoint,
@@ -745,7 +745,7 @@ async function handleTenderUndo(req: Request, res: Response, requestId: string, 
     if (payment.rows[0].allocation_state === 'REFUNDED') return { status: 200, body: { orderId, duplicate: true } }
 
     await client.query(
-      `UPDATE payment_allocations SET allocation_state = 'REFUNDED', undo_reason = $2 WHERE id = $1`,
+      `UPDATE payment_allocations SET allocation_state = 'REFUNDED', undo_reason = $2, undone_at = now() WHERE id = $1`,
       [paymentId, reason],
     )
     await client.query(`UPDATE orders SET payment_status = 'UNPAID', updated_at = now() WHERE id = $1`, [orderId])
@@ -777,7 +777,7 @@ async function handleOrderCancel(req: Request, res: Response, requestId: string,
     if (refusal) return refuse(refusal === 'MANAGER_REQUIRED' ? 403 : 409, refusal)
 
     await client.query(
-      `UPDATE payment_allocations SET allocation_state = 'REFUNDED', undo_reason = $2
+      `UPDATE payment_allocations SET allocation_state = 'REFUNDED', undo_reason = $2, undone_at = now()
        WHERE order_id = $1 AND allocation_state = 'SETTLED'`,
       [orderId, reason],
     )
@@ -908,18 +908,13 @@ async function handleKdsTransition(req: Request, res: Response, requestId: strin
 async function handleReportSummary(req: Request, res: Response, requestId: string) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
-  const result = await getDatabasePool().query(
-    `SELECT
-       COUNT(*)::int AS order_count,
-       COALESCE(SUM(total_minor) FILTER (WHERE payment_status = 'SETTLED'), 0)::bigint AS settled_minor,
-       COUNT(*) FILTER (WHERE kitchen_status IN ('NEW', 'ACCEPTED', 'PREPARING'))::int AS active_kitchen,
-       COUNT(*) FILTER (WHERE payment_status = 'UNPAID')::int AS unpaid_count
-     FROM orders WHERE business_id = $1 AND outlet_id = $2
-       AND order_status <> 'CANCELLED'
-       AND created_at >= now() - interval '24 hours'`,
-    [context.businessId, context.outletId],
-  )
-  res.status(200).json({ summary: result.rows[0], request_id: requestId })
+  const { day } = req.query
+  if (day !== undefined && !isDay(day)) {
+    res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
+    return
+  }
+  const { rows } = await getDatabasePool().query(daySummaryQuery, [context.outletId, context.businessId, day ?? null])
+  res.status(200).json({ summary: rows[0], request_id: requestId })
 }
 
 async function handleAudit(req: Request, res: Response, requestId: string) {

@@ -7,7 +7,7 @@ M1 to M4 were finished before GSD was added, so the phases here start at 5 and k
 ## Phases
 
 - [x] **Phase 5: Kitchen screen** - The kitchen sees orders by itself, in the right order, and knows when the screen stops updating
-- [ ] **Phase 6: Daily summary** - The owner sees the day's orders and money
+- [x] **Phase 6: Daily summary** - The owner sees the day's orders and money
 - [ ] **Phase 7: Menu editor** - Managers change the menu without a file
 - [ ] **Phase 8: Opening-day walkthrough** - A full practice day on the real devices
 
@@ -30,7 +30,7 @@ M1 to M4 were finished before GSD was added, so the phases here start at 5 and k
 **Success Criteria** (what must be TRUE):
   1. Totals match the recorded payments for a café day that starts at 4 AM
   2. The Overview page works for cashiers and kitchen staff, without sales figures
-**Plans**: TBD
+**Plans**: 1 plan
 
 ### Phase 7: Menu editor
 **Goal**: Managers add, change and hide menu items in the app

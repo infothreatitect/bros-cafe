@@ -8,8 +8,9 @@ import {
 } from 'firebase/auth'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { auth } from './lib/firebase'
-import { cardsMoved, isLate, needsSound } from './lib/kitchen'
+import { cardsMoved, countOrders, isLate, needsSound } from './lib/kitchen'
 import { parseRupees } from './lib/money'
+import { moneyRows, type Money } from './lib/report'
 import {
   getStaffNavigation,
   hasStaffRoutePermission,
@@ -75,6 +76,25 @@ type KitchenTicket = {
   done: boolean
   items: KitchenItem[]
 }
+type DaySummary = {
+  day: string
+  today: string
+  timezone: string
+  money: Money[]
+  orders: { count: number; value_minor: number; unpaid_minor: number; cancelled: number }
+  to_check: {
+    kind: 'UNPAID' | 'UNDONE' | 'CANCELLED'
+    order_id: string
+    order_number: string
+    business_day: string
+    amount_minor: number
+    tender_type: string | null
+    returned_minor: number | null
+    at: string | null
+    reason: string | null
+    done_by: string | null
+  }[]
+}
 
 class ApiError extends Error {
   status: number
@@ -101,6 +121,22 @@ async function apiFetch<T>(path: string, user: User, options?: RequestInit): Pro
     throw new ApiError(response.status, body?.error?.code)
   }
   return await response.json() as T
+}
+
+// null while loading. Afterwards data is null when it could not be loaded, so a page never shows 0 instead.
+function useApi<T>(path: string | false, user: User) {
+  const [answer, setAnswer] = useState<{ key: string; data: T | null; at: number } | null>(null)
+  const [asked, setAsked] = useState(0)
+  const key = `${asked} ${path}`
+  useEffect(() => {
+    if (!path) return
+    let current = true
+    void apiFetch<T>(path, user, { signal: AbortSignal.timeout(10_000) }).catch(() => null).then((data) => {
+      if (current) setAnswer({ key, data, at: Date.now() })
+    })
+    return () => { current = false }
+  }, [key, path, user])
+  return { answer: answer?.key === key ? answer : null, reload: () => setAsked((count) => count + 1) }
 }
 
 const menuStatusLabels: Record<string, string> = { AVAILABLE: 'Available', SOLD_OUT: 'Sold out', PAUSED: 'Hidden' }
@@ -218,72 +254,52 @@ function PageHeader({ eyebrow, title, action }: { eyebrow: string; title: string
   )
 }
 
-function MetricCard({ label, value, detail, tone }: { label: string; value: string; detail: string; tone?: 'cyan' | 'violet' | 'amber' }) {
+function MetricCard({ label, value, detail, tone, to }: { label: string; value: string; detail: string; tone?: 'cyan' | 'violet' | 'amber'; to?: string }) {
   return (
     <article className={`metric-card glass-panel ${tone ?? ''}`}>
-      <span>{label}</span>
+      <span>{to ? <Link className="row-link" to={to}>{label}</Link> : label}</span>
       <strong>{value}</strong>
       <small>{detail}</small>
     </article>
   )
 }
 
-function OverviewPage({ user }: { user: User }) {
-  const [summary, setSummary] = useState<{ order_count: number; settled_minor: number; active_kitchen: number; unpaid_count: number } | null>(null)
-  const [orders, setOrders] = useState<OrderRow[]>([])
-  const [menu, setMenu] = useState<MenuCategory[]>([])
+function OverviewPage({ user, permissions }: { user: User; permissions: readonly string[] }) {
+  const canSeeOrders = permissions.includes('orders.read')
+  const canSeeSales = permissions.includes('reports.financial.read')
+  const kitchen = useApi<{ tickets: KitchenTicket[] }>('/api/kds/tickets', user).answer
+  const unpaid = useApi<{ orders: CashCollectionOrder[] }>(canSeeOrders && '/api/cash-collection', user).answer
+  const latest = useApi<{ orders: OrderRow[] }>(canSeeOrders && '/api/orders', user).answer
+  const sales = useApi<{ summary: DaySummary }>(canSeeSales && '/api/reports/summary', user).answer
 
-  useEffect(() => {
-    void Promise.all([
-      apiFetch<{ summary: { order_count: number; settled_minor: number; active_kitchen: number; unpaid_count: number } }>('/api/reports/summary', user),
-      apiFetch<{ orders: OrderRow[] }>('/api/orders', user),
-      apiFetch<{ categories: MenuCategory[] }>('/api/menu', user),
-    ]).then(([report, orderData, menuData]) => {
-      setSummary(report.summary)
-      setOrders(orderData.orders)
-      setMenu(menuData.categories)
-    }).catch(() => undefined)
-  }, [user])
-
-  const featured = menu.flatMap((category) => category.items).filter((item) => item.featured).slice(0, 4)
-
+  const counts = kitchen?.data && countOrders(kitchen.data.tickets)
+  const figure = (answer: { data: unknown } | null, value: number | string | null | undefined) => !answer ? '…' : answer.data ? String(value) : 'Not loaded'
+  const failed = [kitchen, unpaid, latest, sales].some((answer) => answer && !answer.data)
   return (
     <section>
-      <PageHeader eyebrow="LIVE MARKET · MAIN CAFE" title="Overview" action={<button className="quiet-button"><span className="live-dot" /> Live</button>} />
+      <PageHeader eyebrow="TODAY" title="Overview" />
+      {failed && <p className="notice glass-panel" role="alert">Some of this page could not be loaded. Check the internet and open the page again.</p>}
       <div className="metric-grid">
-        <MetricCard label="Orders · 24h" value={String(summary?.order_count ?? 0)} detail="All channels" tone="cyan" />
-        <MetricCard label="Settled sales" value={formatMoney(summary?.settled_minor ?? 0)} detail="Confirmed tenders" tone="violet" />
-        <MetricCard label="Active kitchen" value={String(summary?.active_kitchen ?? 0)} detail="Needs attention" tone="amber" />
-        <MetricCard label="Unpaid" value={String(summary?.unpaid_count ?? 0)} detail="Counter orders" />
+        <MetricCard label="Orders today" value={figure(kitchen, counts?.orders)} detail="Without cancelled orders" tone="cyan" />
+        <MetricCard label="To cook" value={figure(kitchen, counts?.toCook)} detail="New, accepted or preparing" tone="amber" />
+        <MetricCard label="Ready" value={figure(kitchen, counts?.ready)} detail="Waiting to be handed over" />
+        {canSeeOrders && <MetricCard label="Unpaid orders" value={figure(unpaid, unpaid?.data?.orders.length)} detail="From any day" tone="amber" />}
+        {canSeeSales && <MetricCard label="Money kept today" value={figure(sales, sales?.data && formatMoney(moneyRows(sales.data.summary.money).total.kept_minor))} detail="Opens Reports" tone="violet" to="/reports" />}
       </div>
-      <div className="dashboard-grid">
-        <article className="panel glass-panel wide">
-          <div className="panel-heading">
-            <div><p className="eyebrow">CURRENT MENU</p><h2>Featured prices</h2></div>
-            <span className="status-pill">BASE PRICE</span>
-          </div>
-          <div className="price-list">
-            {featured.map((item) => (
-              <div className="price-row" key={item.id}>
-                <div><strong>{item.name}</strong><span>{item.status}</span></div>
-                <strong>{formatMoney(item.priceMinor)}</strong>
-              </div>
-            ))}
-          </div>
-        </article>
+      {canSeeOrders && (
         <article className="panel glass-panel">
-          <div className="panel-heading"><div><p className="eyebrow">OPERATIONS</p><h2>Recent orders</h2></div></div>
+          <div className="panel-heading"><h2>Latest orders</h2></div>
           <div className="compact-list">
-            {orders.slice(0, 5).map((order) => (
+            {latest?.data?.orders.slice(0, 5).map((order) => (
               <div className="compact-row" key={order.id}>
-                <div><strong>{order.order_number}</strong><span>{placeLabel(order)}</span></div>
+                <div><Link className="row-link" to={`/orders/${order.id}`}>{order.order_number} · {formatDay(order.business_day)}</Link><span>{placeLabel(order)}</span></div>
                 <div className="align-right"><strong>{formatMoney(order.total_minor)}</strong><span className={`status-text ${order.payment_status.toLowerCase()}`}>{paymentLabel(order)}</span></div>
               </div>
             ))}
-            {orders.length === 0 && <p className="empty-state">No orders yet. Create one in POS.</p>}
+            {!latest?.data?.orders.length && <p className="empty-state">{!latest ? 'Loading…' : latest.data ? 'No orders yet. Create one in POS.' : 'Could not load the orders.'}</p>}
           </div>
         </article>
-      </div>
+      )}
     </section>
   )
 }
@@ -597,8 +613,7 @@ function KitchenPage({ user, canStep }: { user: User; canStep: boolean }) {
 
   const active = tickets?.filter((ticket) => !ticket.done) ?? []
   const finished = tickets?.filter((ticket) => ticket.done).reverse() ?? []
-  const ready = active.filter((ticket) => ticket.status === 'READY').length
-  const toCook = active.filter((ticket) => ['NEW', 'ACCEPTED', 'PREPARING'].includes(ticket.status)).length
+  const { toCook, ready } = countOrders(active)
   return (
     <section>
       <PageHeader eyebrow={canStep ? 'MAIN STATION' : 'KITCHEN · READ ONLY'} title={canStep ? 'Kitchen display' : 'Kitchen orders'}
@@ -981,22 +996,67 @@ function Bill({ order, paidMinor }: { order: OrderDetail; paidMinor: number }) {
 }
 
 function ReportsPage({ user }: { user: User }) {
-  const [summary, setSummary] = useState<{ order_count: number; settled_minor: number; active_kitchen: number; unpaid_count: number } | null>(null)
-  useEffect(() => { void apiFetch<{ summary: typeof summary }>('/api/reports/summary', user).then((data) => setSummary(data.summary)).catch(() => undefined) }, [user])
+  // Empty means today. The café's today comes from the server, because a new day starts at 4 AM.
+  const [day, setDay] = useState('')
+  // While a year is being typed the browser reports years such as 0002.
+  const { answer, reload } = useApi<{ summary: DaySummary }>((day === '' || day >= '2000') && `/api/reports/summary${day && `?day=${day}`}`, user)
+  const summary = answer?.data?.summary
+  const { rows, total } = moneyRows(summary?.money ?? [])
   return (
     <section>
-      <PageHeader eyebrow="ANALYTICS" title="Reports" />
-      <div className="metric-grid">
-        <MetricCard label="Orders" value={String(summary?.order_count ?? 0)} detail="Last 24 hours" tone="cyan" />
-        <MetricCard label="Sales" value={formatMoney(summary?.settled_minor ?? 0)} detail="Settled tenders" tone="violet" />
-        <MetricCard label="Kitchen load" value={String(summary?.active_kitchen ?? 0)} detail="Active tickets" tone="amber" />
-      </div>
-      <article className="panel glass-panel">
-        <div className="panel-heading"><div><p className="eyebrow">DAILY SIGNAL</p><h2>Operations pulse</h2></div></div>
-        <div className="bar-chart">
-          {[42, 58, 46, 72, 64, 88, 76].map((height, index) => <div key={index}><span style={{ height: `${height}%` }} /><small>{['Mon','Tue','Wed','Thu','Fri','Sat','Sun'][index]}</small></div>)}
+      <PageHeader eyebrow="DAILY SUMMARY" title="Reports" action={
+        <div className="report-day">
+          <label className="field-label">Day
+            <input type="date" value={day || summary?.day || ''} max={summary?.today} onChange={(event) => setDay(event.target.value)} />
+          </label>
+          <button className="quiet-button" type="button" onClick={reload}>Refresh</button>
         </div>
-      </article>
+      } />
+      {answer && !summary
+        ? <p className="notice glass-panel" role="alert">Could not load this day. Check the internet and press Refresh.</p>
+        : <p className="kds-count" role="status">{!answer || !summary ? 'Loading…' : summary.day === summary.today ? `${formatDay(summary.day)}, so far. Loaded at ${new Date(answer.at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}.` : `${formatDay(summary.day)}, full day.`}</p>}
+      {summary && (
+        <>
+          <div className="metric-grid">
+            <MetricCard label="Orders" value={String(summary.orders.count)} detail="Without cancelled orders" tone="cyan" />
+            <MetricCard label="Order value" value={formatMoney(summary.orders.value_minor)} detail="Paid and unpaid together" />
+            <MetricCard label="Still unpaid" value={formatMoney(summary.orders.unpaid_minor)} detail="From this day's orders" tone="amber" />
+            <MetricCard label="Cancelled" value={String(summary.orders.cancelled)} detail="From this day's orders" />
+          </div>
+          <article className="panel glass-panel report-panel">
+            <h2>Money</h2>
+            <table className="money-table">
+              <thead><tr><th scope="col">Paid by</th><th scope="col">Taken</th><th scope="col">Undone or returned</th><th scope="col">Kept</th></tr></thead>
+              <tbody>
+                {rows.map((row) => (
+                  <tr key={row.tender_type}>
+                    <th scope="row">{tenderLabels[row.tender_type]}{row.tender_type === 'UPI' && <small>Recorded by staff, not checked</small>}</th>
+                    <td>{formatMoney(row.taken_minor)}</td><td>{formatMoney(row.undone_minor)}</td><td>{formatMoney(row.kept_minor)}</td>
+                  </tr>
+                ))}
+              </tbody>
+              <tfoot><tr><th scope="row">Total</th><td>{formatMoney(total.taken_minor)}</td><td>{formatMoney(total.undone_minor)}</td><td>{formatMoney(total.kept_minor)}</td></tr></tfoot>
+            </table>
+            <p className="muted">Cash kept is {formatMoney(rows[0].kept_minor)}. Add the change you started the day with. That is what should be in the drawer.</p>
+          </article>
+          <article className="panel glass-panel">
+            <h2>Things to check</h2>
+            <div className="compact-list">
+              {summary.to_check.map((line, index) => (
+                <div className="compact-row" key={index}>
+                  <div>
+                    <Link className="row-link" to={`/orders/${line.order_id}`}>{line.order_number} · {formatDay(line.business_day)}</Link>
+                    <span>{line.kind === 'UNPAID' ? 'Still to pay' : line.kind === 'UNDONE' ? `${tenderLabels[line.tender_type ?? ''] ?? 'A'} payment undone` : line.returned_minor ? `Order cancelled, ${formatMoney(line.returned_minor)} returned` : 'Order cancelled'}{line.reason && `: ${line.reason}`}</span>
+                    {line.at && <span>{formatTime(line.at, summary.timezone)}{line.done_by && ` · ${line.done_by}`}</span>}
+                  </div>
+                  <strong>{formatMoney(line.amount_minor)}</strong>
+                </div>
+              ))}
+              {summary.to_check.length === 0 && <p className="empty-state">Nothing to check for this day.</p>}
+            </div>
+          </article>
+        </>
+      )}
     </section>
   )
 }
@@ -1153,7 +1213,7 @@ function StaffApplication({ user, profile }: { user: User; profile: StaffProfile
       </aside>
       <main className="workspace">
         <Routes>
-          <Route path="/" element={<StaffRoute path="/" profile={profile}><OverviewPage user={user} /></StaffRoute>} />
+          <Route path="/" element={<StaffRoute path="/" profile={profile}><OverviewPage user={user} permissions={profile.permissions} /></StaffRoute>} />
           <Route path="/pos" element={<StaffRoute path="/pos" profile={profile}><POSPage user={user} /></StaffRoute>} />
           <Route path="/orders" element={<StaffRoute path="/orders" profile={profile}><OrdersPage user={user} /></StaffRoute>} />
           <Route path="/orders/:orderId" element={<StaffRoute path="/orders" profile={profile}><OrderRoute user={user} permissions={profile.permissions} /></StaffRoute>} />

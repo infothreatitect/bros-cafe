@@ -157,6 +157,12 @@ Payments, cancelling and the bill:
 - The bill is a plain bill without GST, printed only after the latest payments are loaded.
 - The Payments page is the same for every role and lists only unpaid orders. The owner's three count cards were removed.
 
+Daily summary:
+
+- Money counts on the café day it moved, using `created_at` and `undone_at` (migration 009). A finished day's money never changes. Orders count on the day they were placed.
+- The totals are worked out from the recorded payments each time. There is no "close the day" button and no typed-in cash count for now.
+- The rest of the agreed design is in `.planning/phases/06-daily-summary/06-CONTEXT.md`.
+
 ## Existing implementation notes from the remote baseline
 
 These notes describe code already present in the remote baseline; they do not expand the owner-approved delivery scope above.

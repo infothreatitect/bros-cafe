@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { cardsMoved, isLate, needsSound } from './kitchen'
+import { cardsMoved, countOrders, isLate, needsSound } from './kitchen'
 
 const ticket = (order_number: string, status: string, more = {}) => ({ order_number, status, done: false, ...more })
 
@@ -56,5 +56,12 @@ describe('isLate', () => {
 
   it('is never true without a waiting time, as on the cashier page', () => {
     expect(isLate({ status: 'NEW' })).toBe(false)
+  })
+})
+
+describe('countOrders', () => {
+  it('counts what to cook and what is ready, and leaves cancelled orders out of the total', () => {
+    const tickets = ['NEW', 'ACCEPTED', 'PREPARING', 'READY', 'SERVED', 'CANCELLED'].map((status) => ({ status }))
+    expect(countOrders(tickets)).toEqual({ orders: 5, toCook: 3, ready: 1 })
   })
 })

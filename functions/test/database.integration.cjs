@@ -4,7 +4,7 @@ const { join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { after, before, test } = require('node:test')
 const pg = require('pg')
-const { calculateOutletTaxMinor, kitchenTicketsQuery } = require('../lib/domain.js')
+const { calculateOutletTaxMinor, daySummaryQuery, kitchenTicketsQuery } = require('../lib/domain.js')
 
 function requireSafeIntegrationEnvironment() {
   if (process.env.ALLOW_DB_TESTS !== '1') {
@@ -481,7 +481,86 @@ test('the app can undo a payment only with a reason, and can never change its am
   assert.equal(await change(`amount_minor = 1`), '42501')
   assert.equal(await change(`tender_type = 'UPI'`), '42501')
   assert.equal(await change(`allocation_state = 'REFUNDED'`), '23514')
-  assert.equal(await change(`allocation_state = 'REFUNDED', undo_reason = 'Wrong button'`), 'saved')
+  assert.equal(await change(`allocation_state = 'REFUNDED', undo_reason = 'Wrong button'`), '23514')
+  assert.equal(await change(`undone_at = now()`), '23514')
+  assert.equal(await change(`allocation_state = 'REFUNDED', undo_reason = 'Wrong button', undone_at = now()`), 'saved')
+})
+
+test('the app can read its own daily summary, and no other outlet', async () => {
+  const read = async (outlet, business) => (await runtimeClient.query(daySummaryQuery, [outlet, business, null])).rows
+  const [summary] = await read(ids.outletA, ids.businessA)
+  assert.equal(summary.day, summary.today)
+  assert.deepEqual(summary.money, [{ tender_type: 'CASH', taken_minor: 200, undone_minor: 0 }])
+  assert.deepEqual(summary.orders, { count: 1, value_minor: 1000, unpaid_minor: 800, cancelled: 0 })
+  assert.deepEqual(summary.to_check.map((line) => [line.kind, line.order_number, line.amount_minor]), [['UNPAID', 'H2A-A', 800]])
+  assert.deepEqual(await read(ids.outletA, ids.businessB), [])
+})
+
+// Everything here is rolled back, because the audit log cannot be cleaned up.
+test('money counts on the café day it moved, so a finished day never changes', async () => {
+  const run = (sql, values) => migrationClient.query(sql, values)
+  const read = async (day) => (await run(daySummaryQuery, [ids.outletA, ids.businessA, day])).rows[0]
+  const order = async (number, total, status = 'PLACED', [outlet, business] = [ids.outletA, ids.businessA]) => (await run(
+    `INSERT INTO orders (business_id, outlet_id, business_day, order_number, channel, order_status, subtotal_minor, tax_minor, total_minor)
+     VALUES ($1, $2, '2026-03-10', $3, 'TAKEAWAY', $4, $5, 0, $5) RETURNING id`,
+    [business, outlet, number, status, total],
+  )).rows[0].id
+  const pay = (orderId, type, amount, at, undoneAt = null, [outlet, business] = [ids.outletA, ids.businessA]) => run(
+    `INSERT INTO payment_allocations (order_id, business_id, outlet_id, tender_type, amount_minor, created_at, undone_at, allocation_state, undo_reason, idempotency_key)
+     VALUES ($1, $2, $3, $4, $5, $6, $7, CASE WHEN $7::timestamptz IS NULL THEN 'SETTLED' ELSE 'REFUNDED' END,
+             CASE WHEN $7::timestamptz IS NULL THEN NULL ELSE 'Test' END, gen_random_uuid())`,
+    [orderId, business, outlet, type, amount, at, undoneAt],
+  )
+  const log = (action, orderId, metadata, reason, at) => run(
+    `INSERT INTO audit_events (business_id, outlet_id, action, entity_type, entity_id, metadata, reason, created_at)
+     VALUES ($1, $2, $3, 'order', $4, $5, $6, $7)`,
+    [ids.businessA, ids.outletA, action, orderId, metadata, reason, at],
+  )
+
+  await run('BEGIN')
+  try {
+    await run(`UPDATE outlets SET timezone = 'Asia/Kolkata' WHERE id = $1`, [ids.outletA])
+    const twoPayments = await order('#001', 1000)
+    await pay(twoPayments, 'CASH', 400, '2026-03-10 04:00:00+05:30')
+    await pay(twoPayments, 'UPI', 600, '2026-03-11 03:59:59+05:30')
+    const paidNextDay = await order('#002', 500)
+    await pay(paidNextDay, 'CASH', 500, '2026-03-11 04:00:00+05:30')
+    const cancelledNextDay = await order('#003', 700, 'CANCELLED')
+    await pay(cancelledNextDay, 'UPI', 700, '2026-03-10 12:00:00+05:30', '2026-03-11 11:00:00+05:30')
+    await log('order.cancelled', cancelledNextDay, { returnedMinor: 700 }, 'Food was cold', '2026-03-11 11:00:00+05:30')
+    const wrongButton = await order('#004', 300)
+    await pay(wrongButton, 'CASH', 100, '2026-03-10 13:00:00+05:30', '2026-03-10 13:05:00+05:30')
+    await log('payment.tender.undone', wrongButton, { tenderType: 'CASH', amountMinor: 100 }, 'Wrong button', '2026-03-10 13:05:00+05:30')
+    const elsewhere = [ids.outletB, ids.businessB]
+    await pay(await order('#001', 999, 'PLACED', elsewhere), 'CASH', 999, '2026-03-10 12:00:00+05:30', null, elsewhere)
+
+    const before = await read('2026-03-09')
+    assert.deepEqual([before.money, before.orders.count, before.to_check], [[], 0, []])
+
+    const day = await read('2026-03-10')
+    assert.equal(day.day, '2026-03-10')
+    assert.deepEqual(day.money, [
+      { tender_type: 'CASH', taken_minor: 500, undone_minor: 100 },
+      { tender_type: 'UPI', taken_minor: 1300, undone_minor: 0 },
+    ])
+    assert.deepEqual(day.orders, { count: 3, value_minor: 1800, unpaid_minor: 300, cancelled: 1 })
+    assert.deepEqual(day.to_check.map((line) => [line.kind, line.order_number, line.amount_minor, line.reason]), [
+      ['UNPAID', '#004', 300, null],
+      ['UNDONE', '#004', 100, 'Wrong button'],
+    ])
+
+    const next = await read('2026-03-11')
+    assert.deepEqual(next.money, [
+      { tender_type: 'CASH', taken_minor: 500, undone_minor: 0 },
+      { tender_type: 'UPI', taken_minor: 0, undone_minor: 700 },
+    ])
+    assert.equal(next.orders.count, 0)
+    assert.deepEqual(next.to_check.map((line) => [line.kind, line.order_number, line.business_day, line.amount_minor, line.returned_minor]), [
+      ['CANCELLED', '#003', '2026-03-10', 700, 700],
+    ])
+  } finally {
+    await run('ROLLBACK')
+  }
 })
 
 test('an FSSAI number has 14 digits', async () => {
@@ -513,6 +592,7 @@ test('all migrations apply cleanly on an empty database', async () => {
       '006_menu_addons.sql',
       '007_tables_and_order_numbers.sql',
       '008_payments_cancel_bill.sql',
+      '009_payment_undone_at.sql',
     ]) {
       await migrationClient.query(
         readFileSync(join(migrationsDirectory, filename), 'utf8'),

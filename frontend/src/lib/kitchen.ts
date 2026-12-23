@@ -1,9 +1,18 @@
 type Ticket = { order_number: string; status: string; done: boolean }
 
 const lateAfterMinutes = 15
+const toCookStatuses = ['NEW', 'ACCEPTED', 'PREPARING']
+
+export function countOrders(tickets: { status: string }[]) {
+  return {
+    orders: tickets.filter((ticket) => ticket.status !== 'CANCELLED').length,
+    toCook: tickets.filter((ticket) => toCookStatuses.includes(ticket.status)).length,
+    ready: tickets.filter((ticket) => ticket.status === 'READY').length,
+  }
+}
 
 export function isLate(ticket: { status: string; waiting_minutes?: number }) {
-  return ['NEW', 'ACCEPTED', 'PREPARING'].includes(ticket.status) && (ticket.waiting_minutes ?? 0) >= lateAfterMinutes
+  return toCookStatuses.includes(ticket.status) && (ticket.waiting_minutes ?? 0) >= lateAfterMinutes
 }
 
 // A new order, or one the kitchen had accepted that is now cancelled.
