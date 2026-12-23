@@ -1,0 +1,5 @@
+web/
+.claude/
+node_modules/
+functions/lib/
+.firebase/

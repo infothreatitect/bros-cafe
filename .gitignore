@@ -18,3 +18,7 @@ functions/lib/
 .dev-accounts.local
 functions/.env
 .firebase/emulator-data/
+
+# Local tools: GSD and the graphify code map
+.claude/
+graphify-out/
