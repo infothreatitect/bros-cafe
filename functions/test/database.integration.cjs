@@ -4,7 +4,7 @@ const { join } = require('node:path')
 const { randomUUID } = require('node:crypto')
 const { after, before, test } = require('node:test')
 const pg = require('pg')
-const { calculateOutletTaxMinor } = require('../lib/domain.js')
+const { calculateOutletTaxMinor, kitchenTicketsQuery } = require('../lib/domain.js')
 
 function requireSafeIntegrationEnvironment() {
   if (process.env.ALLOW_DB_TESTS !== '1') {
@@ -210,34 +210,45 @@ test('runtime role cannot read or change another business or outlet', async () =
   assert.equal(write.rowCount, 0)
 })
 
-test('cashier kitchen view exposes only approved fields', async () => {
-  const result = await runtimeClient.query(
-    `SELECT o.order_number, tables.label AS table_label, t.status,
-            COALESCE(json_agg(json_build_object(
-              'name', l.name_snapshot, 'quantity', l.quantity,
-              'addons', jsonb_path_query_array(l.modifier_snapshot, '$[*].name')
-            ) ORDER BY l.id) FILTER (WHERE l.id IS NOT NULL), '[]'::json) AS items
-     FROM kitchen_tickets t
-     JOIN orders o ON o.id = t.order_id
-     LEFT JOIN tables ON tables.id = o.table_id
-       AND tables.business_id = o.business_id AND tables.outlet_id = o.outlet_id
-     LEFT JOIN order_lines l ON l.order_id = o.id
-     WHERE t.outlet_id = $1 AND o.business_id = $2 AND o.outlet_id = $1
-       AND o.business_day = outlet_business_day($1)
-     GROUP BY t.id, o.order_number, tables.label
-     ORDER BY t.created_at DESC`,
-    [ids.outletA, ids.businessA],
-  )
+test('the kitchen list is oldest first, and finished orders are marked', async () => {
+  const list = async () => (await runtimeClient.query(kitchenTicketsQuery, [ids.outletA, ids.businessA])).rows
+  const [ticket, ...others] = await list()
+  assert.equal(others.length, 0)
+  assert.deepEqual(Object.keys(ticket).sort(), ['done', 'id', 'items', 'order_number', 'status', 'table_label', 'waiting_minutes'])
+  assert.deepEqual(ticket.items, [{ name: 'H2A Item', quantity: 1, addons: ['Extra cheese'] }])
+  assert.equal(ticket.waiting_minutes, 0)
+  assert.equal((await runtimeClient.query(kitchenTicketsQuery, [ids.outletB, ids.businessA])).rowCount, 0)
 
-  assert.equal(result.rowCount, 1)
-  assert.deepEqual(Object.keys(result.rows[0]).sort(), [
-    'items',
-    'order_number',
-    'status',
-    'table_label',
-  ])
-  assert.deepEqual(Object.keys(result.rows[0].items[0]).sort(), ['addons', 'name', 'quantity'])
-  assert.deepEqual(result.rows[0].items[0].addons, ['Extra cheese'])
+  const secondOrder = randomUUID()
+  await migrationClient.query(
+    `INSERT INTO orders (id, business_id, outlet_id, business_day, order_number, channel, subtotal_minor, tax_minor, total_minor)
+     VALUES ($1, $2, $3, outlet_business_day($3), 'H2A-OLDER', 'TAKEAWAY', 1000, 0, 1000)`,
+    [secondOrder, ids.businessA, ids.outletA],
+  )
+  try {
+    await migrationClient.query(
+      `INSERT INTO kitchen_tickets (order_id, business_id, outlet_id, status, created_at)
+       VALUES ($1, $2, $3, 'NEW', now() - interval '16 minutes 30 seconds')`,
+      [secondOrder, ids.businessA, ids.outletA],
+    )
+    assert.deepEqual((await list()).map((row) => [row.order_number, row.waiting_minutes]), [['H2A-OLDER', 16], ['H2A-A', 0]])
+
+    for (const [status, changed, done] of [
+      ['READY', '1 hour', false],
+      ['CANCELLED', '9 minutes', false],
+      ['CANCELLED', '11 minutes', true],
+      ['SERVED', '0 minutes', true],
+    ]) {
+      await migrationClient.query(
+        `UPDATE kitchen_tickets SET status = $2, updated_at = now() - $3::interval WHERE order_id = $1`,
+        [secondOrder, status, changed],
+      )
+      assert.equal((await list())[0].done, done, `${status} ${changed} ago`)
+    }
+  } finally {
+    await migrationClient.query('DELETE FROM kitchen_tickets WHERE order_id = $1', [secondOrder])
+    await migrationClient.query('DELETE FROM orders WHERE id = $1', [secondOrder])
+  }
 })
 
 test('cash collection response exposes only the order, its day and table, and the amount due', async () => {

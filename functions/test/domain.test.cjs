@@ -4,6 +4,7 @@ const {
   calculateOutletTaxMinor,
   calculateTaxMinor,
   cancelRefusal,
+  cashierTicket,
   cleanReason,
   chooseAddons,
   isAllowedKitchenTransition,
@@ -24,6 +25,16 @@ describe('kitchen ticket transitions', () => {
     assert.equal(isAllowedKitchenTransition('ACCEPTED', 'NEW'), false)
     assert.equal(isAllowedKitchenTransition('SERVED', 'CANCELLED'), false)
     assert.equal(isAllowedKitchenTransition('CANCELLED', 'ACCEPTED'), false)
+  })
+})
+
+describe('kitchen list for a cashier', () => {
+  it('keeps only the approved fields', () => {
+    const items = [{ name: 'Cold Coffee', quantity: 1, addons: [] }]
+    assert.deepEqual(
+      cashierTicket({ id: 'ticket-1', order_number: '#001', table_label: null, status: 'NEW', waiting_minutes: 3, done: false, items, note: 'x' }),
+      { order_number: '#001', table_label: null, status: 'NEW', done: false, items },
+    )
   })
 })
 

@@ -8,6 +8,7 @@ import {
 } from 'firebase/auth'
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { auth } from './lib/firebase'
+import { cardsMoved, isLate, needsSound } from './lib/kitchen'
 import { parseRupees } from './lib/money'
 import {
   getStaffNavigation,
@@ -64,20 +65,14 @@ type OrderDetail = OrderRow & {
   payments: { id: string; tender_type: string; amount_minor: number; state: string; undo_reason: string | null; created_at: string }[]
 }
 type KitchenItem = { name: string; quantity: number; addons: string[] }
-type TicketRow = {
-  id: string
-  status: string
-  station_name: string
-  created_at: string
-  order_number: string
-  table_label: string | null
-  payment_status: string
-  items: KitchenItem[]
-}
-type CashierKitchenTicket = {
+// A cashier gets no id and no waiting time.
+type KitchenTicket = {
+  id?: string
   order_number: string
   table_label: string | null
   status: string
+  waiting_minutes?: number
+  done: boolean
   items: KitchenItem[]
 }
 
@@ -494,95 +489,146 @@ function OrdersPage({ user }: { user: User }) {
   )
 }
 
-function KDSPage({ user }: { user: User }) {
-  const [tickets, setTickets] = useState<TicketRow[]>([])
-  const [message, setMessage] = useState('')
-  const load = useCallback(() => apiFetch<{ tickets: TicketRow[] }>('/api/kds/tickets', user), [user])
-  const refresh = useCallback(async () => {
-    try {
-      const data = await load()
-      setTickets(data.tickets)
-    } catch {
-      setMessage('Could not load kitchen tickets.')
-    }
-  }, [load])
-  useEffect(() => {
-    let active = true
-    void load().then((data) => {
-      if (active) setTickets(data.tickets)
-    }).catch(() => {
-      if (active) setMessage('Could not load kitchen tickets.')
-    })
-    return () => { active = false }
-  }, [load])
-  async function transition(ticketId: string, status: string) {
-    await apiFetch(`/api/kds/tickets/${ticketId}/transitions`, user, { method: 'POST', body: JSON.stringify({ status }) }).catch(() => setMessage('Could not update ticket'))
-    await refresh()
-  }
-  return (
-    <section>
-      <PageHeader eyebrow="MAIN STATION" title="Kitchen display" action={<button className="quiet-button" onClick={() => void refresh()}>Refresh</button>} />
-      {message && <p className="notice glass-panel">{message}</p>}
-      <div className="kds-grid">
-        {tickets.map((ticket) => (
-          <article className={`kds-card glass-panel${ticket.status === 'CANCELLED' ? ' cancelled' : ''}`} key={ticket.id}>
-            <div className="kds-card-head"><h2>{ticket.order_number} · {placeLabel(ticket)}</h2><span className={`status-chip${ticket.status === 'CANCELLED' ? ' cancelled' : ''}`}>{kitchenStatusLabels[ticket.status] ?? ticket.status}</span></div>
-            <KitchenItems items={ticket.items} />
-            <div className="kds-actions">
-              {ticket.status === 'NEW' && <button className="primary-button" onClick={() => void transition(ticket.id, 'ACCEPTED')}>Accept</button>}
-              {ticket.status === 'ACCEPTED' && <button className="primary-button" onClick={() => void transition(ticket.id, 'PREPARING')}>Start</button>}
-              {ticket.status === 'PREPARING' && <button className="primary-button" onClick={() => void transition(ticket.id, 'READY')}>Ready</button>}
-              {ticket.status === 'READY' && <button className="quiet-button" onClick={() => void transition(ticket.id, 'SERVED')}>Hand off</button>}
-            </div>
-          </article>
-        ))}
-        {tickets.length === 0 && <article className="panel glass-panel"><p className="empty-state">No kitchen tickets. Create an order in POS.</p></article>}
-      </div>
-    </section>
-  )
+const kitchenSteps: Record<string, { next: string; label: string }> = {
+  NEW: { next: 'ACCEPTED', label: 'Accept' },
+  ACCEPTED: { next: 'PREPARING', label: 'Start' },
+  PREPARING: { next: 'READY', label: 'Ready' },
+  READY: { next: 'SERVED', label: 'Handed over' },
 }
 
-function CashierKitchenPage({ user }: { user: User }) {
-  const [tickets, setTickets] = useState<CashierKitchenTicket[]>([])
+function ring(sound: AudioContext) {
+  for (const [pitch, wait] of [[880, 0], [1175, .22]]) {
+    const start = sound.currentTime + wait
+    const note = sound.createOscillator()
+    const volume = sound.createGain()
+    note.frequency.value = pitch
+    volume.gain.setValueAtTime(.5, start)
+    volume.gain.exponentialRampToValueAtTime(.001, start + .4)
+    note.connect(volume).connect(sound.destination)
+    note.start(start)
+    note.stop(start + .4)
+  }
+}
+
+function KitchenPage({ user, canStep }: { user: User; canStep: boolean }) {
+  const [tickets, setTickets] = useState<KitchenTicket[] | null>(null)
   const [message, setMessage] = useState('')
-  const load = useCallback(() => apiFetch<{ tickets: CashierKitchenTicket[] }>('/api/kds/tickets', user), [user])
-  const refresh = useCallback(async () => {
-    try {
-      const data = await load()
-      setTickets(data.tickets)
-      setMessage('')
-    } catch {
-      setMessage('Could not load kitchen orders.')
-    }
-  }, [load])
+  const [stale, setStale] = useState('')
+  const [saving, setSaving] = useState(false)
+  const [settling, setSettling] = useState(false)
+  const [soundOn, setSoundOn] = useState(false)
+  const sound = useRef<AudioContext | null>(null)
+  const latest = useRef({ asked: 0, shown: 0, at: 0, tickets: [] as KitchenTicket[] })
+
+  const load = useCallback(async () => {
+    const now = latest.current
+    const turn = ++now.asked
+    const data = await apiFetch<{ tickets: KitchenTicket[] }>('/api/kds/tickets', user, { signal: AbortSignal.timeout(10_000) }).catch(() => null)
+    // A slow, older answer never replaces a newer one.
+    if (!data || turn < now.shown) return
+    if (sound.current?.state === 'running' && needsSound(now.tickets, data.tickets)) ring(sound.current)
+    if (cardsMoved(now.tickets, data.tickets)) setSettling(true)
+    Object.assign(now, { shown: turn, at: Date.now(), tickets: data.tickets })
+    setTickets(data.tickets)
+    setStale('')
+  }, [user])
+
   useEffect(() => {
-    let active = true
-    void load().then((data) => {
-      if (active) {
-        setTickets(data.tickets)
-        setMessage('')
+    let openedAt = Date.now()
+    const tick = () => {
+      if (document.hidden) return
+      const { at } = latest.current
+      if (Date.now() - Math.max(at, openedAt) > 12_000) {
+        setStale(at ? `Not updating since ${new Date(at).toLocaleTimeString('en-IN', { hour: 'numeric', minute: '2-digit' })}.` : 'Could not load the orders.')
       }
-    }).catch(() => {
-      if (active) setMessage('Could not load kitchen orders.')
-    })
-    return () => { active = false }
+      void load()
+    }
+    const onOpen = () => { openedAt = Date.now(); tick() }
+    tick()
+    const timer = setInterval(tick, 5_000)
+    document.addEventListener('visibilitychange', onOpen)
+    return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onOpen) }
   }, [load])
+
+  // A message bar pushes the cards up or down.
+  useEffect(() => setSettling(true), [stale, message])
+
+  // Buttons rest for half a second after cards change, so a second tap cannot land on the next step.
+  useEffect(() => {
+    if (!settling) return
+    const timer = setTimeout(() => setSettling(false), 500)
+    return () => clearTimeout(timer)
+  }, [settling, tickets])
+
+  useEffect(() => () => { void sound.current?.close(); sound.current = null }, [])
+
+  async function toggleSound() {
+    if (soundOn) return void sound.current?.suspend()
+    if (!sound.current) {
+      const context = new AudioContext()
+      // The button always shows what the browser is really doing.
+      context.onstatechange = () => setSoundOn(context.state === 'running')
+      sound.current = context
+    }
+    await sound.current.resume()
+    ring(sound.current)
+  }
+
+  async function step(ticket: KitchenTicket, status: string) {
+    setSaving(true)
+    setMessage('')
+    try {
+      await apiFetch(`/api/kds/tickets/${ticket.id}/transitions`, user, { method: 'POST', body: JSON.stringify({ status }), signal: AbortSignal.timeout(10_000) })
+    } catch (error) {
+      setMessage(error instanceof ApiError && error.status === 409
+        ? `${ticket.order_number} was already changed. Its card shows the latest step.`
+        : `No answer for ${ticket.order_number}. Check its card before you press again.`)
+    }
+    await load()
+    setSaving(false)
+  }
+
+  const active = tickets?.filter((ticket) => !ticket.done) ?? []
+  const finished = tickets?.filter((ticket) => ticket.done).reverse() ?? []
+  const ready = active.filter((ticket) => ticket.status === 'READY').length
+  const toCook = active.filter((ticket) => ['NEW', 'ACCEPTED', 'PREPARING'].includes(ticket.status)).length
   return (
     <section>
-      <PageHeader eyebrow="KITCHEN · READ ONLY" title="Kitchen orders" action={<button className="quiet-button" onClick={() => void refresh()}>Refresh</button>} />
+      <PageHeader eyebrow={canStep ? 'MAIN STATION' : 'KITCHEN · READ ONLY'} title={canStep ? 'Kitchen display' : 'Kitchen orders'}
+        action={canStep && <button className={soundOn ? 'quiet-button' : 'primary-button'} onClick={() => void toggleSound()}>{soundOn ? 'Turn off sound' : 'Turn on sound'}</button>} />
+      {stale && <p className="notice glass-panel kds-stale" role="alert">{stale} Check the internet. This page keeps trying.</p>}
       {message && <p className="notice glass-panel" role="status">{message}</p>}
+      <p className="kds-count" role="status">{tickets ? `${toCook} to cook, ${ready} ready` : 'Loading…'}</p>
       <div className="kds-grid">
-        {tickets.map((ticket) => (
-          <article className={`kds-card glass-panel${ticket.status === 'CANCELLED' ? ' cancelled' : ''}`} key={ticket.order_number}>
-            <div className="kds-card-head">
-              <h2>{ticket.order_number} · {placeLabel(ticket)}</h2>
+        {active.map((ticket) => {
+          const cancelled = ticket.status === 'CANCELLED'
+          const late = isLate(ticket)
+          const nextStep = canStep && kitchenSteps[ticket.status]
+          return (
+            <article className={`kds-card glass-panel${cancelled ? ' cancelled' : late ? ' late' : ''}`} key={ticket.order_number}>
+              <div className="kds-card-head"><h2>{ticket.order_number} · {placeLabel(ticket)}</h2><span className={`status-chip${cancelled ? ' cancelled' : ''}`}>{kitchenStatusLabels[ticket.status] ?? ticket.status}</span></div>
+              {cancelled
+                ? <p className="kds-wait">Do not cook</p>
+                : ticket.waiting_minutes !== undefined && <p className="kds-wait">{ticket.waiting_minutes === 0 ? 'Just now' : `${ticket.waiting_minutes} min`}{late && ' · Late'}</p>}
+              <KitchenItems items={ticket.items} />
+              {nextStep && <button className="primary-button" disabled={saving || settling} onClick={() => void step(ticket, nextStep.next)}>{nextStep.label}<span className="sr-only"> {ticket.order_number}</span></button>}
+            </article>
+          )
+        })}
+      </div>
+      {tickets && active.length === 0 && <article className="panel glass-panel"><p className="empty-state">Nothing to cook. New orders appear here by themselves.</p></article>}
+      {finished.length > 0 && (
+        <details className="panel glass-panel kds-finished">
+          <summary>Finished today ({finished.length})</summary>
+          {finished.map((ticket) => (
+            <div key={ticket.order_number}>
+              <strong>{ticket.order_number} · {placeLabel(ticket)}</strong>
+              <span>{ticket.items.map((item) => `${item.quantity}× ${[item.name, ...item.addons].join(' + ')}`).join(', ')}</span>
               <span className={`status-chip${ticket.status === 'CANCELLED' ? ' cancelled' : ''}`}>{kitchenStatusLabels[ticket.status] ?? ticket.status}</span>
             </div>
-            <KitchenItems items={ticket.items} />
-          </article>
-        ))}
-        {tickets.length === 0 && !message && <article className="panel glass-panel"><p className="empty-state">No kitchen orders.</p></article>}
-      </div>
+          ))}
+        </details>
+      )}
     </section>
   )
 }
@@ -1104,7 +1150,7 @@ function StaffApplication({ user, profile }: { user: User; profile: StaffProfile
           <Route path="/pos" element={<StaffRoute path="/pos" profile={profile}><POSPage user={user} /></StaffRoute>} />
           <Route path="/orders" element={<StaffRoute path="/orders" profile={profile}><OrdersPage user={user} /></StaffRoute>} />
           <Route path="/orders/:orderId" element={<StaffRoute path="/orders" profile={profile}><OrderRoute user={user} permissions={profile.permissions} /></StaffRoute>} />
-          <Route path="/kds" element={<StaffRoute path="/kds" profile={profile}>{profile.permissions.includes('kds.transition') ? <KDSPage user={user} /> : <CashierKitchenPage user={user} />}</StaffRoute>} />
+          <Route path="/kds" element={<StaffRoute path="/kds" profile={profile}><KitchenPage user={user} canStep={profile.permissions.includes('kds.transition')} /></StaffRoute>} />
           <Route path="/menu" element={<StaffRoute path="/menu" profile={profile}><MenuPage user={user} canEdit={profile.permissions.includes('menu.write')} /></StaffRoute>} />
           <Route path="/pricing" element={<StaffRoute path="/pricing" profile={profile}><PricingPage /></StaffRoute>} />
           <Route path="/tables" element={<StaffRoute path="/tables" profile={profile}><TablesPage user={user} /></StaffRoute>} />
