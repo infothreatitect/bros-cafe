@@ -22,8 +22,8 @@ See: .planning/PROJECT.md (updated 2026-12-23)
 
 Phase: 6 of 8 (Daily summary)
 Plan: 0 of TBD in current phase
-Status: Phase 5 done, Phase 6 not designed yet
-Last activity: 2026-12-23 - Kitchen screen built and checked
+Status: Design written, waiting for the owner's approval
+Last activity: 2026-12-23 - Daily summary design written
 
 Progress: [███░░░░░░░] 25%
 
