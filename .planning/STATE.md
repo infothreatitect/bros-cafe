@@ -22,8 +22,8 @@ See: .planning/PROJECT.md (updated 2026-12-23)
 
 Phase: 7 of 8 (Menu editor)
 Plan: 0 of TBD in current phase
-Status: Phase 6 done, Phase 7 not designed yet
-Last activity: 2026-12-23 - Daily summary built and checked
+Status: Design written, waiting for the owner's approval
+Last activity: 2026-12-23 - Menu editor design written
 
 Progress: [█████░░░░░] 50%
 
