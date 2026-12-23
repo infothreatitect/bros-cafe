@@ -117,7 +117,7 @@ Agreed by the owner:
 - Add-ons are one shared list linked to items, or to a whole category at once.
 - Dine-in orders pick one of the 7 real tables. Takeaway has no table.
 - UPI is shown as "UPI — recorded by staff, NOT verified by a gateway".
-- The kitchen screen refreshes every 5 seconds. The last step is `HANDED_OFF`, shown as "Handed over".
+- The kitchen screen refreshes every 5 seconds. The last step is stored as `SERVED` and shown as "Handed over". The rest of the agreed design is in `.planning/phases/05-kitchen-screen/05-CONTEXT.md`.
 - The daily summary uses the calendar day with a changeable 4 AM cutoff.
 - Order numbers are unique and restart each day, such as `#001`.
 - Cashier, manager or owner can cancel before the kitchen accepts. After that only manager or owner, with a required reason and an audit record.

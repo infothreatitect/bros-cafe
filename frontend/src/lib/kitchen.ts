@@ -17,6 +17,7 @@ export function needsSound(before: Ticket[], after: Ticket[]) {
 
 // True when a finger could land on something other than what was there. New orders join at the end, so they do not count.
 export function cardsMoved(before: Ticket[], after: Ticket[]) {
-  return before.some((old) => !old.done
-    && !after.some((ticket) => ticket.order_number === old.order_number && ticket.status === old.status && !ticket.done))
+  const cards = (tickets: Ticket[]) => tickets.filter((ticket) => !ticket.done).map((ticket) => `${ticket.order_number} ${ticket.status}`)
+  const now = cards(after)
+  return cards(before).some((card, place) => card !== now[place])
 }

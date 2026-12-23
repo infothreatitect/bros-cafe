@@ -3,10 +3,10 @@ gsd_state_version: '1.0'
 status: planning
 progress:
   total_phases: 4
-  completed_phases: 0
-  total_plans: 0
-  completed_plans: 0
-  percent: 0
+  completed_phases: 1
+  total_plans: 1
+  completed_plans: 1
+  percent: 25
 ---
 
 # Project State
@@ -16,16 +16,16 @@ progress:
 See: .planning/PROJECT.md (updated 2026-12-23)
 
 **Core value:** Every order reaches the kitchen and is paid correctly, with no lost or doubled orders.
-**Current focus:** Phase 5: Kitchen screen
+**Current focus:** Phase 6: Daily summary
 
 ## Current Position
 
-Phase: 5 of 8 (Kitchen screen)
+Phase: 6 of 8 (Daily summary)
 Plan: 0 of TBD in current phase
-Status: Design written, waiting for the owner's approval
-Last activity: 2026-12-23 - Kitchen screen design written
+Status: Phase 5 done, Phase 6 not designed yet
+Last activity: 2026-12-23 - Kitchen screen built and checked
 
-Progress: [░░░░░░░░░░] 0%
+Progress: [███░░░░░░░] 25%
 
 ## Accumulated Context
 

@@ -35,6 +35,12 @@ describe('cardsMoved', () => {
     expect(cardsMoved([ticket('#001', 'NEW')], [])).toBe(true)
   })
 
+  it('is true when a card comes in ahead of the others', () => {
+    const cooking = ticket('#002', 'PREPARING')
+    expect(cardsMoved([ticket('#001', 'SERVED', { done: true }), cooking], [ticket('#001', 'CANCELLED'), cooking])).toBe(true)
+    expect(cardsMoved([cooking], [ticket('#001', 'NEW'), cooking])).toBe(true)
+  })
+
   it('is false when nothing changed, an order joined, or a finished one went away', () => {
     expect(cardsMoved([ticket('#001', 'NEW')], [ticket('#001', 'NEW'), ticket('#002', 'NEW')])).toBe(false)
     expect(cardsMoved([ticket('#001', 'SERVED', { done: true })], [])).toBe(false)

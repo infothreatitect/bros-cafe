@@ -6,7 +6,7 @@ M1 to M4 were finished before GSD was added, so the phases here start at 5 and k
 
 ## Phases
 
-- [ ] **Phase 5: Kitchen screen** - The kitchen sees orders by itself, in the right order, and knows when the screen stops updating
+- [x] **Phase 5: Kitchen screen** - The kitchen sees orders by itself, in the right order, and knows when the screen stops updating
 - [ ] **Phase 6: Daily summary** - The owner sees the day's orders and money
 - [ ] **Phase 7: Menu editor** - Managers change the menu without a file
 - [ ] **Phase 8: Opening-day walkthrough** - A full practice day on the real devices
@@ -21,7 +21,8 @@ M1 to M4 were finished before GSD was added, so the phases here start at 5 and k
   2. Orders waiting longest come first, and finished orders leave the screen
   3. The screen says clearly when it has stopped updating
 **Canonical refs**: docs/DECISIONS_LOG.md, docs/05_ORDER_POS_KDS_QR.md
-**Plans**: TBD
+**Plans**: 1 plan
+- [x] 05-01: Kitchen list, kitchen page, sound and lost-connection bar
 
 ### Phase 6: Daily summary
 **Goal**: The owner sees each café day's orders and money by payment type

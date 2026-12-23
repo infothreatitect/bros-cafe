@@ -550,6 +550,13 @@ function KitchenPage({ user, canStep }: { user: User; canStep: boolean }) {
     return () => { clearInterval(timer); document.removeEventListener('visibilitychange', onOpen) }
   }, [load])
 
+  // Long enough to read; after that it could describe an order that has left.
+  useEffect(() => {
+    if (!message) return
+    const timer = setTimeout(() => setMessage(''), 15_000)
+    return () => clearTimeout(timer)
+  }, [message])
+
   // A message bar pushes the cards up or down.
   useEffect(() => setSettling(true), [stale, message])
 

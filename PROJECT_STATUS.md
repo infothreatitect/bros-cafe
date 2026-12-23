@@ -58,6 +58,8 @@
 - M3 checks: 12 database tests and 68 of 68 role checks on Neon, one test order (`#001`, takeaway) on development, and browser checks for double taps, lost replies, price changes and tables out of service on the temporary database.
 - **M4 payments, cancelling and the bill — done.** Each order has its own page to take cash or UPI (also in parts), undo a wrong payment, cancel, and print the bill (migration 008, on both Neon branches).
 - M4 checks: 14 database tests and 80 of 80 role checks on Neon, and browser checks on the temporary database for split payments, lost replies, double taps, undo, cancel, stale pages and the printed bill as PDF at 80 mm and A4. No real printer was tried.
+- **M5 kitchen screen — done.** It updates by itself every 5 seconds, shows the longest wait first, marks orders late after 15 minutes, rings for new and cancelled orders, and says when it has stopped updating. Cashiers see the same page without buttons. No migration was needed.
+- M5 checks: 14 database tests and 80 of 80 role checks on Neon, and browser checks on the temporary database for lost internet, slow answers, double taps, two screens at once, sound, cancelled orders and phone and tablet sizes. The café's own tablet was not tried.
 
 ## Not included
 
