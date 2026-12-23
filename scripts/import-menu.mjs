@@ -17,29 +17,33 @@ async function importMenu(client, { business_id: businessId, outlet_id: outletId
      WHERE business_id = $1 AND outlet_id = $2`,
     scope,
   );
-  const existingCategories = new Map(categoryRows.rows.map((row) => [row.name, row]));
+  const existingCategories = new Map(categoryRows.rows.map((row) => [row.name.toLowerCase(), row]));
   const categoryNames = [...new Set(items.map((item) => item.category))];
   const categoryIds = new Map();
   for (const [index, name] of categoryNames.entries()) {
     const order = index + 1;
-    const existing = existingCategories.get(name);
-    if (existing?.is_active && existing.display_order === order) {
+    const existing = existingCategories.get(name.toLowerCase());
+    existingCategories.delete(name.toLowerCase());
+    if (existing?.is_active && existing.name === name && existing.display_order === order) {
       categoryIds.set(name, existing.id);
       continue;
     }
-    const saved = await client.query(
-      `INSERT INTO menu_categories (business_id, outlet_id, name, display_order)
-       VALUES ($1, $2, $3, $4)
-       ON CONFLICT (business_id, outlet_id, name)
-       DO UPDATE SET display_order = EXCLUDED.display_order, is_active = true
-       RETURNING id`,
-      [...scope, name, order],
-    );
+    const saved = existing
+      ? await client.query(
+        `UPDATE menu_categories SET name = $2, display_order = $3, is_active = true
+         WHERE id = $1 RETURNING id`,
+        [existing.id, name, order],
+      )
+      : await client.query(
+        `INSERT INTO menu_categories (business_id, outlet_id, name, display_order)
+         VALUES ($1, $2, $3, $4) RETURNING id`,
+        [...scope, name, order],
+      );
     categoryIds.set(name, saved.rows[0].id);
     changes.push(`${existing ? "Update" : "Add"} category ${name}`);
   }
-  for (const row of categoryRows.rows) {
-    if (row.is_active && !categoryIds.has(row.name)) {
+  for (const row of existingCategories.values()) {
+    if (row.is_active) {
       await client.query("UPDATE menu_categories SET is_active = false WHERE id = $1", [row.id]);
       changes.push(`Hide category ${row.name}`);
     }
@@ -101,7 +105,26 @@ async function importMenu(client, { business_id: businessId, outlet_id: outletId
     changes.push(`Hide ${row.name} (not in the file)`);
   }
   await importAddons(client, scope, addons, changes);
+  if (changes.length > 0) await checkAppChanges(client, scope);
   return changes;
+}
+
+// The file knows nothing about changes made on the Menu page, so saving it would undo them.
+async function checkAppChanges(client, scope) {
+  // Sold out does not count, the import keeps it. Older entries without details came from that button.
+  const edits = await client.query(
+    `SELECT metadata->>'name' AS name FROM audit_events
+     WHERE business_id = $1 AND outlet_id = $2 AND action LIKE 'menu.%'
+       AND action NOT IN ('menu.imported', 'menu.item.availability') AND metadata <> '{}'::jsonb
+       AND created_at > COALESCE((SELECT max(created_at) FROM audit_events
+         WHERE business_id = $1 AND outlet_id = $2 AND action = 'menu.imported'), '-infinity')`,
+    scope,
+  );
+  if (edits.rowCount === 0) return;
+  const names = [...new Set(edits.rows.map((row) => row.name))].join(", ");
+  const warning = `The menu was changed in the app after the last import: ${names}. Saving the file undoes those changes. To do that anyway, use -- --apply --force.`;
+  if (process.argv.includes("--apply") && !process.argv.includes("--force")) throw new Error(warning);
+  console.log(warning);
 }
 
 async function importAddons(client, scope, addons, changes) {
@@ -125,7 +148,7 @@ async function importAddons(client, scope, addons, changes) {
 
     const saved = before
       ? await client.query(
-        `UPDATE menu_modifiers SET name = $2, price_minor = $3, is_active = true
+        `UPDATE menu_modifiers SET name = $2, price_minor = $3, is_active = true, version = version + 1
          WHERE id = $1 RETURNING id`,
         [before.id, addon.name, addon.priceMinor],
       )
@@ -177,5 +200,5 @@ if (extras.errors.length > 0) {
 } else {
   await runOutletChange("menu.imported", (client, outlet) =>
     importMenu(client, outlet, menu.items, extras.addons),
-  );
+  ["--apply", "--force"]);
 }

@@ -3,10 +3,10 @@ import { normalizeSslMode, readMigrationDatabaseUrl } from "./database-url.mjs";
 
 // Runs `change(client, outlet)` in one transaction and prints the lines it returns.
 // Without --apply the same work runs and is then undone, so the preview is exact.
-export async function runOutletChange(auditAction, change) {
+export async function runOutletChange(auditAction, change, options = ["--apply"]) {
   const args = process.argv.slice(2);
-  if (args.some((arg) => arg !== "--apply")) {
-    console.error("The only option is --apply. Leave it out to preview.");
+  if (args.some((arg) => !options.includes(arg))) {
+    console.error(`Allowed here: ${options.join(" and ")}. Leave out --apply to preview.`);
     process.exitCode = 1;
     return;
   }

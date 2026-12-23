@@ -77,6 +77,9 @@ the bill. The FSSAI number must have exactly 14 digits.
 - Changed prices and markings are updated. Items marked sold out stay sold out.
 - An item missing from the file is **hidden, not deleted**, because old orders
   still point at it. Put it back in the file to show it again.
+- If somebody changed the menu on the app's Menu page after the last import, saving
+  the file is refused, because it would undo those changes. To undo them on purpose,
+  use `npm run import:menu -- --apply --force`. Sold out does not count.
 - Changing an item's name in the file hides the old item and adds a new one.
 - Add-ons are in `data/addons.csv`. `applies_to` lists categories or items from
   the menu file, separated by `;`, such as `Burgers; Classic Fries`.

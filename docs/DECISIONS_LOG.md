@@ -129,13 +129,13 @@ Menu foundation:
 - `data/menu.csv` is a **sample** menu. The owner will replace it. Pasta markings were assumed to be veg.
 - `npm run import:menu` and `npm run setup:outlet` preview by default and save only with `--apply`. Each runs in one transaction and writes one audit event.
 - Items missing from the file are set to `PAUSED` and shown as "Hidden". Items are never deleted, because order lines refer to them.
-- An import does not change `SOLD_OUT`, but it does bring back a `PAUSED` item that is in the file. If staff can hide items by hand later (menu editor), that rule must be revisited.
+- An import does not change `SOLD_OUT`, but it does bring back a `PAUSED` item that is in the file. If the menu was changed in the app after the last import, saving the file is refused unless `--force` is added.
 - The account seed finds the only active outlet instead of looking for the old demo names.
 
 Add-ons and customer ordering:
 
 - `data/addons.csv` is a **sample** list. `applies_to` names categories or items from `menu.csv`, separated by `;`. The same `npm run import:menu` loads both files.
-- `menu_modifiers` holds the shared list and `menu_modifier_links` says where each add-on is offered. `bros_app` can only read them until the menu editor is built.
+- `menu_modifiers` holds the shared list and `menu_modifier_links` says where each add-on is offered. Since migration 010 the app can change both. It can delete links, never items, categories or add-ons.
 - An order line's `unit_price_minor` includes its add-ons. `modifier_snapshot` keeps each add-on's name and price as they were at the time of the order.
 - Customer QR ordering comes after the opening-day basics. Customers pay at the counter, and the kitchen starts only after staff accept the order.
 
@@ -162,6 +162,14 @@ Daily summary:
 - Money counts on the café day it moved, using `created_at` and `undone_at` (migration 009). A finished day's money never changes. Orders count on the day they were placed.
 - The totals are worked out from the recorded payments each time. There is no "close the day" button and no typed-in cash count for now.
 - The rest of the agreed design is in `.planning/phases/06-daily-summary/06-CONTEXT.md`.
+
+Menu editor:
+
+- A form is saved only if nobody else saved the same item or add-on since it was opened (`version`). Switching sold out or hidden does not count as such a change.
+- Every change and its history line, with old and new values, are saved in one transaction.
+- The five-minute price promise covers the price only. An item that was hidden or sold out meanwhile is refused when the order is placed.
+- After an unclear answer the POS keeps its price quote until the server says the order was not saved. Otherwise one order could be sent twice.
+- The rest of the agreed design is in `.planning/phases/07-menu-editor/07-CONTEXT.md`.
 
 ## Existing implementation notes from the remote baseline
 

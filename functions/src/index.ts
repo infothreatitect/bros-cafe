@@ -5,7 +5,7 @@ import type { Request, Response } from 'express'
 import type { Pool, PoolClient } from 'pg'
 import { randomUUID } from 'node:crypto'
 import { assertRuntimeDatabaseRole, getDatabasePool } from './database'
-import { calculateOutletTaxMinor, cancelRefusal, cashierTicket, chooseAddons, cleanReason, daySummaryQuery, isAllowedKitchenTransition, isDay, isDiet, isOrderPlace, isUuid, kitchenTicketsQuery, type Addon } from './domain'
+import { addonInput, calculateOutletTaxMinor, cancelRefusal, cashierTicket, categoryNameInput, changedFields, chooseAddons, cleanReason, daySummaryQuery, isAllowedKitchenTransition, isDay, isOrderPlace, isUuid, kitchenTicketsQuery, menuItemInput, type Addon } from './domain'
 import {
   ACTIONS,
   authorizeStaffEndpoint,
@@ -197,16 +197,18 @@ const ITEM_ADDONS_SQL = `COALESCE((
                 WHERE l.modifier_id = m.id AND (l.item_id = i.id OR l.category_id = i.category_id))
 ), '[]'::json) AS addons`
 
-async function loadMenu(businessId: string, outletId: string) {
+// Hidden items are only for people who can edit the menu, even when their category is hidden too.
+async function loadMenu(businessId: string, outletId: string, withHidden: boolean) {
   const result = await getDatabasePool().query(
     `SELECT c.id AS category_id, c.name AS category_name, c.display_order,
             i.id, i.name, i.description, i.status, i.base_price_minor,
-            i.currency, i.tax_rate_basis_points, i.is_featured, i.diet, ${ITEM_ADDONS_SQL}
+            i.currency, i.tax_rate_basis_points, i.is_featured, i.diet, i.version, ${ITEM_ADDONS_SQL}
      FROM menu_categories c
      LEFT JOIN menu_items i ON i.category_id = c.id
-     WHERE c.business_id = $1 AND c.outlet_id = $2 AND c.is_active = true
-     ORDER BY c.display_order, i.name`,
-    [businessId, outletId],
+     WHERE c.business_id = $1 AND c.outlet_id = $2 
+       AND CASE WHEN $3 THEN c.is_active OR i.status = 'PAUSED' ELSE c.is_active AND i.status <> 'PAUSED' END
+     ORDER BY c.display_order, c.name, i.name`,
+    [businessId, outletId, withHidden],
   )
 
   const categories = new Map<string, { id: string; name: string; items: unknown[] }>()
@@ -225,6 +227,7 @@ async function loadMenu(businessId: string, outletId: string) {
         taxRateBasisPoints: row.tax_rate_basis_points,
         featured: row.is_featured,
         diet: row.diet,
+        version: row.version,
         addons: row.addons,
       })
     }
@@ -235,7 +238,7 @@ async function loadMenu(businessId: string, outletId: string) {
 async function handleMenu(req: Request, res: Response, requestId: string) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
-  const categories = await loadMenu(context.businessId, context.outletId)
+  const categories = await loadMenu(context.businessId, context.outletId, hasAction(context.role, ACTIONS.menuWrite))
   res.status(200).json({ categories, request_id: requestId })
 }
 
@@ -250,7 +253,7 @@ async function handlePublicMenu(res: Response, requestId: string) {
     res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
     return
   }
-  const categories = await loadMenu(outlet.rows[0].business_id, outlet.rows[0].outlet_id)
+  const categories = await loadMenu(outlet.rows[0].business_id, outlet.rows[0].outlet_id, false)
   res.status(200).json({ categories, request_id: requestId })
 }
 
@@ -329,58 +332,199 @@ async function handlePublicQuote(req: Request, res: Response, requestId: string)
   })
 }
 
-async function handleMenuCreate(req: Request, res: Response, requestId: string) {
+// One menu change and its history line are saved together or not at all.
+async function withMenuEdit(
+  req: Request, res: Response, requestId: string,
+  work: (client: PoolClient, context: AccessContext) => Promise<OrderReply>,
+) {
   const context = await getAccessContext(req, res, requestId)
   if (!context) return
-  const body = req.body as { name?: string; description?: string; categoryId?: string; priceMinor?: number; diet?: string }
-  if (!body.name || !body.categoryId || !Number.isInteger(body.priceMinor) || (body.priceMinor ?? -1) < 0
-      || (body.diet !== undefined && !isDiet(body.diet))) {
-    res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
-    return
-  }
-  const result = await getDatabasePool().query(
-    `INSERT INTO menu_items
-       (business_id, outlet_id, category_id, name, description, status, base_price_minor, diet)
-     SELECT $1, $2, id, $3, $4, 'AVAILABLE', $5, $7
-     FROM menu_categories WHERE id = $6 AND business_id = $1 AND outlet_id = $2
-     RETURNING id`,
-    [context.businessId, context.outletId, body.name.trim(), body.description?.trim() ?? '', body.priceMinor, body.categoryId, body.diet ?? null],
-  )
-  if (result.rowCount === 0) {
-    res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
-    return
-  }
-  await audit(context, requestId, 'menu.item.created', 'menu_item', result.rows[0].id)
-  res.status(201).json({ id: result.rows[0].id, request_id: requestId })
+  await inTransaction(res, requestId, (client) => work(client, context).catch((error: { code?: string }) => {
+    if (error.code === '23505') return refuse(409, 'NAME_TAKEN')
+    throw error
+  }))
 }
 
-async function handleMenuUpdate(req: Request, res: Response, requestId: string, itemId: string | undefined) {
-  const context = await getAccessContext(req, res, requestId)
-  if (!context || !itemId) return
-  const body = req.body as { status?: string; priceMinor?: number; name?: string; diet?: string }
-  if ((body.status && !['AVAILABLE', 'PAUSED', 'SOLD_OUT'].includes(body.status))
-      || (body.diet !== undefined && !isDiet(body.diet))) {
-    res.status(400).json({ error: { code: 'VALIDATION_ERROR', request_id: requestId } })
-    return
-  }
-  const result = await getDatabasePool().query(
-    `UPDATE menu_items SET
-       status = COALESCE($3, status),
-       base_price_minor = COALESCE($4, base_price_minor),
-       name = COALESCE($5, name),
-       diet = COALESCE($7, diet),
-       version = version + 1,
-       updated_at = now()
-     WHERE id = $1 AND business_id = $2 AND outlet_id = $6
-     RETURNING id`,
-    [itemId, context.businessId, body.status ?? null, body.priceMinor ?? null, body.name ?? null, context.outletId, body.diet ?? null],
+// A category that was hidden comes back when an item is put in it.
+async function chooseCategory(client: PoolClient, context: AccessContext, categoryId: string | null, categoryName: string | null) {
+  const chosen = await client.query(
+    `UPDATE menu_categories SET is_active = true
+     WHERE business_id = $1 AND outlet_id = $2 AND (id = $3 OR lower(name) = lower($4)) RETURNING id, name`,
+    [context.businessId, context.outletId, categoryId, categoryName],
   )
-  if (result.rowCount === 0) {
-    res.status(404).json({ error: { code: 'NOT_FOUND', request_id: requestId } })
-    return
-  }
-  await audit(context, requestId, 'menu.item.updated', 'menu_item', itemId)
-  res.status(200).json({ id: itemId, request_id: requestId })
+  if (chosen.rows[0] || !categoryName) return chosen.rows[0]
+  const added = await client.query(
+    `INSERT INTO menu_categories (business_id, outlet_id, name, display_order)
+     SELECT $1, $2, $3, COALESCE(max(display_order), 0) + 1 FROM menu_categories WHERE business_id = $1 AND outlet_id = $2
+     RETURNING id, name`,
+    [context.businessId, context.outletId, categoryName],
+  )
+  return added.rows[0]
+}
+
+function handleMenuCreate(req: Request, res: Response, requestId: string) {
+  return withMenuEdit(req, res, requestId, async (client, context) => {
+    const input = menuItemInput(req.body)
+    if (!input?.diet) return refuse(400, 'VALIDATION_ERROR')
+    const { categoryId, categoryName, ...fields } = input
+    const category = await chooseCategory(client, context, categoryId, categoryName)
+    if (!category) return refuse(404, 'NOT_FOUND')
+    const item = await client.query(
+      `INSERT INTO menu_items (business_id, outlet_id, category_id, name, description, status, base_price_minor, diet)
+       VALUES ($1, $2, $3, $4, $5, 'AVAILABLE', $6, $7) RETURNING id`,
+      [context.businessId, context.outletId, category.id, fields.name, fields.description, fields.priceMinor, fields.diet],
+    )
+    await audit(context, requestId, 'menu.item.created', 'menu_item', item.rows[0].id, { ...fields, category: category.name }, null, client)
+    return { status: 201, body: { id: item.rows[0].id } }
+  })
+}
+
+// Either one status switch ({ status, from }) or the whole form with the version it was opened with.
+function handleMenuUpdate(req: Request, res: Response, requestId: string, itemId: string | undefined) {
+  return withMenuEdit(req, res, requestId, async (client, context) => {
+    const body = (req.body ?? {}) as { status?: string; from?: string; version?: number }
+    const input = body.status === undefined ? menuItemInput(body) : null
+    const statuses: unknown[] = ['AVAILABLE', 'PAUSED', 'SOLD_OUT']
+    if (!isUuid(itemId) || !(input ? Number.isInteger(body.version) : statuses.includes(body.status) && statuses.includes(body.from))) {
+      return refuse(400, 'VALIDATION_ERROR')
+    }
+    const found = await client.query(
+      `SELECT i.name, i.description, i.base_price_minor AS "priceMinor", i.diet, c.name AS category, i.status, i.version, i.category_id
+       FROM menu_items i JOIN menu_categories c ON c.id = i.category_id
+       WHERE i.id = $1 AND i.business_id = $2 AND i.outlet_id = $3 FOR UPDATE OF i`,
+      [itemId, context.businessId, context.outletId],
+    )
+    const before = found.rows[0]
+    if (!before) return refuse(404, 'NOT_FOUND')
+    const done = { status: 200, body: { id: itemId } }
+
+    if (!input) {
+      if (before.status === body.status) return done
+      // An old screen must not bring back an item that was hidden meanwhile.
+      if (before.status !== body.from) return refuse(409, 'CHANGED')
+      await client.query('UPDATE menu_items SET status = $2, updated_at = now() WHERE id = $1', [itemId, body.status])
+      if (body.from === 'PAUSED') await chooseCategory(client, context, before.category_id, null)
+      const hiding = body.from === 'PAUSED' || body.status === 'PAUSED'
+      await audit(context, requestId, hiding ? 'menu.item.updated' : 'menu.item.availability', 'menu_item', itemId,
+        { name: before.name, changes: { status: { from: before.status, to: body.status } } }, null, client)
+      return done
+    }
+
+    // A marking can be added or corrected, not taken away.
+    if (!input.diet && before.diet) return refuse(400, 'VALIDATION_ERROR')
+    const { categoryId, categoryName, ...fields } = input
+    const category = await chooseCategory(client, context, categoryId, categoryName)
+    if (!category) return refuse(404, 'NOT_FOUND')
+    const changes = changedFields(before, { ...fields, category: category.name })
+    // Nothing new also covers a second press after the first answer got lost.
+    if (Object.keys(changes).length === 0) return done
+    if (before.version !== body.version) return refuse(409, 'CHANGED')
+    await client.query(
+      `UPDATE menu_items SET name = $2, description = $3, base_price_minor = $4, diet = $5, category_id = $6,
+         version = version + 1, updated_at = now() WHERE id = $1`,
+      [itemId, fields.name, fields.description, fields.priceMinor, fields.diet, category.id],
+    )
+    await audit(context, requestId, 'menu.item.updated', 'menu_item', itemId, { name: before.name, changes }, null, client)
+    return done
+  })
+}
+
+function handleCategoryUpdate(req: Request, res: Response, requestId: string, categoryId: string | undefined) {
+  return withMenuEdit(req, res, requestId, async (client, context) => {
+    const name = categoryNameInput(req.body)
+    if (!isUuid(categoryId) || !name) return refuse(400, 'VALIDATION_ERROR')
+    const before = await client.query(
+      'SELECT name FROM menu_categories WHERE id = $1 AND business_id = $2 AND outlet_id = $3 FOR UPDATE',
+      [categoryId, context.businessId, context.outletId],
+    )
+    if (!before.rows[0]) return refuse(404, 'NOT_FOUND')
+    const changes = changedFields(before.rows[0], { name })
+    if (changes.name) {
+      await client.query('UPDATE menu_categories SET name = $2 WHERE id = $1', [categoryId, name])
+      await audit(context, requestId, 'menu.category.updated', 'menu_category', categoryId, { name: before.rows[0].name, changes }, null, client)
+    }
+    return { status: 200, body: { id: categoryId } }
+  })
+}
+
+async function handleAddons(req: Request, res: Response, requestId: string) {
+  const context = await getAccessContext(req, res, requestId)
+  if (!context) return
+  const result = await getDatabasePool().query(
+    `SELECT m.id, m.name, m.price_minor AS "priceMinor", m.is_active AS active, m.version,
+            ARRAY(SELECT l.category_id FROM menu_modifier_links l WHERE l.modifier_id = m.id AND l.category_id IS NOT NULL) AS "categoryIds",
+            ARRAY(SELECT l.item_id FROM menu_modifier_links l WHERE l.modifier_id = m.id AND l.item_id IS NOT NULL) AS "itemIds"
+     FROM menu_modifiers m WHERE m.business_id = $1 AND m.outlet_id = $2 ORDER BY m.name`,
+    [context.businessId, context.outletId],
+  )
+  res.status(200).json({ addons: result.rows, request_id: requestId })
+}
+
+// The names an add-on is offered on, for the history. A category and an item can have the same name.
+const ADDON_SQL = `SELECT m.name, m.price_minor AS "priceMinor", m.is_active AS active, m.version,
+    ARRAY(SELECT COALESCE(c.name || ' (whole category)', i.name) FROM menu_modifier_links l
+          LEFT JOIN menu_categories c ON c.id = l.category_id LEFT JOIN menu_items i ON i.id = l.item_id
+          WHERE l.modifier_id = m.id ORDER BY 1) AS "offeredOn"
+  FROM menu_modifiers m WHERE m.id = $1 AND m.business_id = $2 AND m.outlet_id = $3`
+
+// False when a category or item is not from this outlet.
+async function linkAddon(client: PoolClient, context: AccessContext, addonId: string, categoryIds: string[], itemIds: string[]) {
+  await client.query('DELETE FROM menu_modifier_links WHERE modifier_id = $1', [addonId])
+  const links = await client.query(
+    `INSERT INTO menu_modifier_links (business_id, outlet_id, modifier_id, category_id, item_id)
+     SELECT business_id, outlet_id, $3::uuid, id, NULL FROM menu_categories WHERE business_id = $1 AND outlet_id = $2 AND id = ANY($4::uuid[])
+     UNION ALL
+     SELECT business_id, outlet_id, $3::uuid, NULL, id FROM menu_items WHERE business_id = $1 AND outlet_id = $2 AND id = ANY($5::uuid[])`,
+    [context.businessId, context.outletId, addonId, categoryIds, itemIds],
+  )
+  return links.rowCount === categoryIds.length + itemIds.length
+}
+
+function handleAddonCreate(req: Request, res: Response, requestId: string) {
+  return withMenuEdit(req, res, requestId, async (client, context) => {
+    const input = addonInput(req.body)
+    if (!input) return refuse(400, 'VALIDATION_ERROR')
+    const added = await client.query(
+      'INSERT INTO menu_modifiers (business_id, outlet_id, name, price_minor) VALUES ($1, $2, $3, $4) RETURNING id',
+      [context.businessId, context.outletId, input.name, input.priceMinor],
+    )
+    const id = added.rows[0].id
+    if (!await linkAddon(client, context, id, input.categoryIds, input.itemIds)) return refuse(404, 'NOT_FOUND')
+    const { name, priceMinor, offeredOn } = (await client.query(ADDON_SQL, [id, context.businessId, context.outletId])).rows[0]
+    await audit(context, requestId, 'menu.addon.created', 'menu_addon', id, { name, priceMinor, offeredOn }, null, client)
+    return { status: 201, body: { id } }
+  })
+}
+
+// Either hide or show ({ active }) or the whole form with the version it was opened with.
+function handleAddonUpdate(req: Request, res: Response, requestId: string, addonId: string | undefined) {
+  return withMenuEdit(req, res, requestId, async (client, context) => {
+    const body = (req.body ?? {}) as { active?: unknown; version?: number }
+    const input = body.active === undefined ? addonInput(body) : null
+    if (!isUuid(addonId) || !(input ? Number.isInteger(body.version) : typeof body.active === 'boolean')) return refuse(400, 'VALIDATION_ERROR')
+    const scope = [addonId, context.businessId, context.outletId]
+    // Locked before reading, so the links that are read belong to the locked version.
+    await client.query('SELECT 1 FROM menu_modifiers WHERE id = $1 AND business_id = $2 AND outlet_id = $3 FOR UPDATE', scope)
+    const { version, ...before } = (await client.query(ADDON_SQL, scope)).rows[0] ?? {}
+    if (!version) return refuse(404, 'NOT_FOUND')
+
+    if (input) {
+      await client.query('UPDATE menu_modifiers SET name = $2, price_minor = $3 WHERE id = $1', [addonId, input.name, input.priceMinor])
+      if (!await linkAddon(client, context, addonId, input.categoryIds, input.itemIds)) return refuse(404, 'NOT_FOUND')
+    } else {
+      await client.query('UPDATE menu_modifiers SET is_active = $2 WHERE id = $1', [addonId, body.active])
+    }
+    const { version: _, ...after } = (await client.query(ADDON_SQL, scope)).rows[0]
+    const changes = changedFields(before, after)
+    if (Object.keys(changes).length > 0) {
+      if (input) {
+        if (version !== body.version) return refuse(409, 'CHANGED')
+        await client.query('UPDATE menu_modifiers SET version = version + 1 WHERE id = $1', [addonId])
+      }
+      await audit(context, requestId, 'menu.addon.updated', 'menu_addon', addonId, { name: before.name, changes }, null, client)
+    }
+    return { status: 200, body: { id: addonId } }
+  })
 }
 
 async function handleTables(req: Request, res: Response, requestId: string) {
@@ -593,6 +737,17 @@ async function handleOrderCreate(req: Request, res: Response, requestId: string)
       res.status(409).json({ error: { code: 'QUOTE_EXPIRED', request_id: requestId } })
       return
     }
+    const snapshotLines = quoteRow.snapshot.lines as Array<{ itemId: string; name: string; quantity: number; unitPriceMinor: number; addons: Addon[] }>
+    // The price stays locked for five minutes, but an item can be hidden or sold out meanwhile.
+    const gone = await client.query(
+      `SELECT 1 FROM menu_items WHERE id = ANY($1::uuid[]) AND status <> 'AVAILABLE' LIMIT 1`,
+      [snapshotLines.map((line) => line.itemId)],
+    )
+    if (gone.rowCount) {
+      await client.query('ROLLBACK')
+      res.status(409).json({ error: { code: 'ITEM_UNAVAILABLE', request_id: requestId } })
+      return
+    }
     let tableLabel: string | null = null
     if (body.tableId) {
       const table = await client.query(
@@ -620,7 +775,6 @@ async function handleOrderCreate(req: Request, res: Response, requestId: string)
       [context.businessId, context.outletId, body.tableId ?? null, context.userId, body.channel,
        quoteRow.subtotal_minor, quoteRow.tax_minor, quoteRow.total_minor, body.quoteId, body.note?.trim() ?? null],
     )
-    const snapshotLines = quoteRow.snapshot.lines as Array<{ itemId: string; name: string; quantity: number; unitPriceMinor: number; addons: Addon[] }>
     for (const line of snapshotLines) {
       await client.query(
         `INSERT INTO order_lines
@@ -653,31 +807,13 @@ interface LockedOrder { total_minor: number; order_status: string; kitchen_statu
 
 const refuse = (status: number, code: string): OrderReply => ({ status, body: { error: { code } } })
 
-// Runs `work` while the order is locked, so payments, kitchen steps and cancelling take turns.
-// A refusal undoes everything.
-async function withLockedOrder(
-  res: Response, requestId: string, context: AccessContext, orderId: string,
-  work: (client: PoolClient, order: LockedOrder) => Promise<OrderReply>,
-) {
+// Answers with what `work` returns. A refusal undoes everything.
+async function inTransaction(res: Response, requestId: string, work: (client: PoolClient) => Promise<OrderReply>) {
   const client = await connect(res, requestId)
   if (!client) return
   try {
     await client.query('BEGIN')
-    const order = await client.query(
-      `SELECT total_minor, order_status, kitchen_status FROM orders
-       WHERE id = $1 AND business_id = $2 AND outlet_id = $3 FOR UPDATE`,
-      [orderId, context.businessId, context.outletId],
-    )
-    let reply = refuse(404, 'NOT_FOUND')
-    if (order.rows[0]) {
-      // Read after the lock, so a payment that was just saved is counted.
-      const paid = await client.query(
-        `SELECT COALESCE(SUM(amount_minor), 0)::integer AS paid_minor FROM payment_allocations
-         WHERE order_id = $1 AND allocation_state = 'SETTLED'`,
-        [orderId],
-      )
-      reply = await work(client, { ...order.rows[0], ...paid.rows[0] })
-    }
+    const reply = await work(client)
     await client.query(reply.status < 400 ? 'COMMIT' : 'ROLLBACK')
     const { error, ...body } = reply.body as { error?: object }
     res.status(reply.status).json(error ? { error: { ...error, request_id: requestId } } : { ...body, request_id: requestId })
@@ -688,6 +824,28 @@ async function withLockedOrder(
   } finally {
     client.release()
   }
+}
+
+// Runs `work` while the order is locked, so payments, kitchen steps and cancelling take turns.
+async function withLockedOrder(
+  res: Response, requestId: string, context: AccessContext, orderId: string,
+  work: (client: PoolClient, order: LockedOrder) => Promise<OrderReply>,
+) {
+  await inTransaction(res, requestId, async (client) => {
+    const order = await client.query(
+      `SELECT total_minor, order_status, kitchen_status FROM orders
+       WHERE id = $1 AND business_id = $2 AND outlet_id = $3 FOR UPDATE`,
+      [orderId, context.businessId, context.outletId],
+    )
+    if (!order.rows[0]) return refuse(404, 'NOT_FOUND')
+    // Read after the lock, so a payment that was just saved is counted.
+    const paid = await client.query(
+      `SELECT COALESCE(SUM(amount_minor), 0)::integer AS paid_minor FROM payment_allocations
+       WHERE order_id = $1 AND allocation_state = 'SETTLED'`,
+      [orderId],
+    )
+    return work(client, { ...order.rows[0], ...paid.rows[0] })
+  })
 }
 
 async function handleTender(req: Request, res: Response, requestId: string, orderId: string | undefined) {
@@ -965,6 +1123,14 @@ export const api = onRequest(async (req, res) => {
     await handleMenuCreate(req, res, requestId)
   } else if (/^\/menu\/items\/[^/]+$/.test(requestPath) && req.method === 'PATCH') {
     await handleMenuUpdate(req, res, requestId, requestPath.split('/').at(-1))
+  } else if (/^\/menu\/categories\/[^/]+$/.test(requestPath) && req.method === 'PATCH') {
+    await handleCategoryUpdate(req, res, requestId, requestPath.split('/').at(-1))
+  } else if (requestPath === '/menu/addons' && req.method === 'GET') {
+    await handleAddons(req, res, requestId)
+  } else if (requestPath === '/menu/addons' && req.method === 'POST') {
+    await handleAddonCreate(req, res, requestId)
+  } else if (/^\/menu\/addons\/[^/]+$/.test(requestPath) && req.method === 'PATCH') {
+    await handleAddonUpdate(req, res, requestId, requestPath.split('/').at(-1))
   } else if (requestPath === '/quotes' && req.method === 'POST') {
     await handleQuote(req, res, requestId)
   } else if (requestPath === '/cash-collection' && req.method === 'GET') {

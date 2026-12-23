@@ -13,11 +13,10 @@ Every order reaches the kitchen and is paid correctly, with no lost or doubled o
 ### Validated
 
 - ✓ Staff login and four roles, menu, add-ons, tables, daily order numbers, payments, cancelling and the printed bill (M1 to M4). Details: `PROJECT_STATUS.md`
-- ✓ Kitchen screen and daily summary (M5 and M6)
+- ✓ Kitchen screen, daily summary and menu editor (M5 to M7)
 
 ### Active
 
-- [ ] Menu editing by staff
 - [ ] Opening-day walkthrough
 
 ### Out of Scope
@@ -29,7 +28,7 @@ Every order reaches the kitchen and is paid correctly, with no lost or doubled o
 
 - **Timeline**: opening-day basics by about 30 December 2026. The café opens in the 2nd or 3rd week of January 2027.
 - **Git**: finished work goes to its own branch. `main` changes only when the owner agrees.
-- **Database**: never edit a migration that was applied (001 to 009).
+- **Database**: never edit a migration that was applied (001 to 010).
 
 ## Where the rules live
 

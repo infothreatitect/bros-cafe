@@ -80,6 +80,17 @@ test('counter staff can take payments and cancel, but only managers and owners c
   }
 })
 
+test('only managers and owners can change the menu', () => {
+  for (const [method, path] of [
+    ['POST', '/menu/items'], ['PATCH', '/menu/items/item-1'], ['PATCH', '/menu/categories/category-1'],
+    ['GET', '/menu/addons'], ['POST', '/menu/addons'], ['PATCH', '/menu/addons/addon-1'],
+  ]) {
+    for (const role of PILOT_ROLES) {
+      assert.equal(authorizeStaffEndpoint(role, method, path).allowed, ['Business owner', 'Outlet manager'].includes(role), `${role} ${method} ${path}`)
+    }
+  }
+})
+
 test('QR issue and revoke permissions are restricted to owners and outlet managers', () => {
   for (const role of ['Business owner', 'Outlet manager']) {
     assert.equal(authorizeStaffEndpoint(role, 'POST', '/tables/table-1/qr').allowed, true)

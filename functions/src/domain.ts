@@ -16,6 +16,45 @@ export function isUuid(value: unknown): value is string {
   return typeof value === 'string' && /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(value)
 }
 
+const cleanText = (value: unknown, maxLength: number) => {
+  const text = typeof value === 'string' ? value.trim().replace(/\s+/g, ' ') : null
+  return text !== null && text.length <= maxLength ? text : null
+}
+// Up to one lakh rupees, so an extra typed zero or two is noticed.
+const isPrice = (value: unknown, minimum: number): value is number =>
+  Number.isInteger(value) && Number(value) >= minimum && Number(value) <= 10_000_000
+const isIdList = (value: unknown): value is string[] =>
+  Array.isArray(value) && value.every(isUuid) && new Set(value).size === value.length
+
+// The whole item form, or null when something is missing or wrong. The category is chosen or newly typed, never both.
+export function menuItemInput(body: unknown) {
+  const { name, description, priceMinor, diet, categoryId, categoryName } = (body ?? {}) as Record<string, unknown>
+  const item = { name: cleanText(name, 80), description: cleanText(description, 300) }
+  if (!item.name || item.description === null || !isPrice(priceMinor, 1) || (diet !== null && !isDiet(diet))) return null
+  const fields = { name: item.name, description: item.description, priceMinor, diet }
+  if (categoryName === undefined) return isUuid(categoryId) ? { ...fields, categoryId, categoryName: null } : null
+  const typed = cleanText(categoryName, 80)
+  return typed && categoryId === undefined ? { ...fields, categoryId: null, categoryName: typed } : null
+}
+
+export function addonInput(body: unknown) {
+  const { name, priceMinor, categoryIds, itemIds } = (body ?? {}) as Record<string, unknown>
+  const cleanName = cleanText(name, 80)
+  if (!cleanName || !isPrice(priceMinor, 0) || !isIdList(categoryIds) || !isIdList(itemIds)) return null
+  return categoryIds.length + itemIds.length > 0 ? { name: cleanName, priceMinor, categoryIds, itemIds } : null
+}
+
+export function categoryNameInput(body: unknown) {
+  return cleanText((body as { name?: unknown } | null | undefined)?.name, 80) || null
+}
+
+// For the history: only what is different, with the old and the new value.
+export function changedFields(before: Record<string, unknown>, after: Record<string, unknown>) {
+  return Object.fromEntries(Object.keys(after)
+    .filter((key) => JSON.stringify(before[key]) !== JSON.stringify(after[key]))
+    .map((key) => [key, { from: before[key], to: after[key] }]))
+}
+
 // Dine-in needs a table, takeaway must not have one.
 export function isOrderPlace(channel: unknown, tableId: unknown) {
   return channel === 'DINE_IN' ? typeof tableId === 'string' && tableId !== '' : channel === 'TAKEAWAY' && tableId === undefined

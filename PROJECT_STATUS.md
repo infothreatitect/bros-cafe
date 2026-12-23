@@ -61,6 +61,7 @@
 - **M5 kitchen screen — done.** It updates by itself every 5 seconds, shows the longest wait first, marks orders late after 15 minutes, rings for new and cancelled orders, and says when it has stopped updating. Cashiers see the same page without buttons. No migration was needed.
 - M5 checks: 14 database tests and 80 of 80 role checks on Neon, and browser checks on the temporary database for lost internet, slow answers, double taps, two screens at once, sound, cancelled orders and phone and tablet sizes. The café's own tablet was not tried.
 - **M6 daily summary — done.** Reports shows one café day: orders, money by cash and UPI, and things to check. It can go back to earlier days. Overview works for all four roles, and only the owner and manager see money (migration 009, on both Neon branches).
+- **M7 menu editor — done.** The owner and manager add, change, hide and show again items and add-ons, and rename categories, on the Menu page. Migration 010 is on both Neon branches. The file import refuses to undo changes made in the app unless it is forced.
 - M6 checks: 16 database tests and 80 of 80 role checks on Neon, and browser checks on the temporary database that compare the pages with separate sums from the database, for all four roles, lost internet, slow answers and phone and laptop sizes.
 
 ## Not included
@@ -75,7 +76,7 @@
 - The final menu and add-on list, when the client provides them.
 - The café's address, phone and 14-digit FSSAI number for the bill, in `scripts/setup-outlet.mjs`. The FSSAI number should be there before opening day.
 - The client confirms the FSSAI rule, and their CA checks the bill.
-- M7 menu editor, M8 opening-day walkthrough (on the café's own tablet, with sound).
+- M8 opening-day walkthrough (on the café's own tablet, with sound).
 - Confirm the global Platform operator scope before expanding role administration.
 - Complete end-to-end browser test timing for cold-start Functions requests.
 - Continue pricing worker, loyalty ledger, and offline sync implementation.

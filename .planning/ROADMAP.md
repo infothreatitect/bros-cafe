@@ -8,7 +8,7 @@ M1 to M4 were finished before GSD was added, so the phases here start at 5 and k
 
 - [x] **Phase 5: Kitchen screen** - The kitchen sees orders by itself, in the right order, and knows when the screen stops updating
 - [x] **Phase 6: Daily summary** - The owner sees the day's orders and money
-- [ ] **Phase 7: Menu editor** - Managers change the menu without a file
+- [x] **Phase 7: Menu editor** - Managers change the menu without a file
 - [ ] **Phase 8: Opening-day walkthrough** - A full practice day on the real devices
 
 ## Phase Details
@@ -37,7 +37,7 @@ M1 to M4 were finished before GSD was added, so the phases here start at 5 and k
 **Depends on**: Phase 5
 **Success Criteria** (what must be TRUE):
   1. A price change reaches the POS and never changes an old order
-**Plans**: TBD
+**Plans**: 1 plan, done
 
 ### Phase 8: Opening-day walkthrough
 **Goal**: Staff finish a full practice day on the real tablet, phones and printer

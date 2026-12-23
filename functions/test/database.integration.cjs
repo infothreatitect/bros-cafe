@@ -352,7 +352,7 @@ test('menu items accept only a known veg marking, or none', async () => {
   await assert.rejects(setDiet('MAYBE'), (error) => error?.code === '23514')
 })
 
-test('an add-on link needs one target from the same outlet, and the app can only read it', async () => {
+test('an add-on link needs one target from the same outlet', async () => {
   await migrationClient.query('BEGIN')
   try {
     const addon = await migrationClient.query(
@@ -382,11 +382,40 @@ test('an add-on link needs one target from the same outlet, and the app can only
   } finally {
     await migrationClient.query('ROLLBACK')
   }
-  await runtimeClient.query('SELECT 1 FROM menu_modifier_links LIMIT 1')
-  await assert.rejects(
-    runtimeClient.query('DELETE FROM menu_modifier_links WHERE false'),
-    (error) => error?.code === '42501',
-  )
+})
+
+test('the app can edit the menu but never delete from it, and names are used once', async () => {
+  const run = async (sql, values) => {
+    await runtimeClient.query('SAVEPOINT step')
+    try {
+      return (await runtimeClient.query(sql, values)).rows[0]?.id ?? 'done'
+    } catch (error) {
+      await runtimeClient.query('ROLLBACK TO SAVEPOINT step')
+      return error.code
+    }
+  }
+  const scope = [ids.businessA, ids.outletA]
+  await runtimeClient.query('BEGIN')
+  try {
+    const addItem = 'INSERT INTO menu_items (business_id, outlet_id, category_id, name, base_price_minor) VALUES ($1, $2, $3, $4, 100) RETURNING id'
+    assert.equal(await run(addItem, [...scope, ids.categoryA, 'h2a ITEM']), '23505')
+    assert.match(await run(addItem, [...scope, ids.categoryA, 'H2A Other']), /^.{36}$/)
+    const addCategory = 'INSERT INTO menu_categories (business_id, outlet_id, name) VALUES ($1, $2, $3) RETURNING id'
+    assert.equal(await run(addCategory, [...scope, 'H2A CATEGORY']), '23505')
+    assert.match(await run(addCategory, [...scope, 'H2A New']), /^.{36}$/)
+    assert.equal(await run('UPDATE menu_categories SET name = $2, is_active = true WHERE id = $1', [ids.categoryA, 'H2A Renamed']), 'done')
+    const addAddon = 'INSERT INTO menu_modifiers (business_id, outlet_id, name, price_minor) VALUES ($1, $2, $3, 0) RETURNING id'
+    const addon = await run(addAddon, [...scope, 'H2A Add-on'])
+    assert.equal(await run(addAddon, [...scope, 'h2a add-on']), '23505')
+    assert.equal(await run('UPDATE menu_modifiers SET price_minor = 5, is_active = false, version = version + 1 WHERE id = $1', [addon]), 'done')
+    assert.equal(await run('INSERT INTO menu_modifier_links (business_id, outlet_id, modifier_id, item_id) VALUES ($1, $2, $3, $4)', [...scope, addon, ids.itemA]), 'done')
+    assert.equal(await run('DELETE FROM menu_modifier_links WHERE modifier_id = $1', [addon]), 'done')
+    for (const table of ['menu_items', 'menu_categories', 'menu_modifiers']) {
+      assert.equal(await run(`DELETE FROM ${table} WHERE false`), '42501', table)
+    }
+  } finally {
+    await runtimeClient.query('ROLLBACK')
+  }
 })
 
 test('the café day starts at 4 AM local time', async () => {
@@ -593,6 +622,7 @@ test('all migrations apply cleanly on an empty database', async () => {
       '007_tables_and_order_numbers.sql',
       '008_payments_cancel_bill.sql',
       '009_payment_undone_at.sql',
+      '010_menu_editing.sql',
     ]) {
       await migrationClient.query(
         readFileSync(join(migrationsDirectory, filename), 'utf8'),

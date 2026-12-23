@@ -1,16 +1,19 @@
 const { describe, it } = require('node:test')
 const assert = require('node:assert/strict')
 const {
+  addonInput,
   calculateOutletTaxMinor,
   calculateTaxMinor,
   cancelRefusal,
   cashierTicket,
+  changedFields,
   cleanReason,
   chooseAddons,
   isAllowedKitchenTransition,
   isDay,
   isDiet,
   isOrderPlace,
+  menuItemInput,
 } = require('../lib/domain.js')
 
 describe('kitchen ticket transitions', () => {
@@ -45,6 +48,45 @@ describe('choosing a day for the summary', () => {
     for (const day of ['2026-02-29', '2026-13-01', '0002-12-23', '23-12-2026', '2026-12-23T00:00', '', null, undefined, ['2026-12-23']]) {
       assert.equal(isDay(day), false, String(day))
     }
+  })
+})
+
+describe('menu forms', () => {
+  const id = '11111111-1111-4111-8111-111111111111'
+  const item = { name: ' Paneer  Burger ', description: '', priceMinor: 14900, diet: 'VEG', categoryId: id }
+
+  it('cleans a good item, with a chosen or a new category', () => {
+    assert.deepEqual(menuItemInput(item), { name: 'Paneer Burger', description: '', priceMinor: 14900, diet: 'VEG', categoryId: id, categoryName: null })
+    const { categoryId: _, ...rest } = item
+    assert.equal(menuItemInput({ ...rest, categoryName: ' Momos ' }).categoryName, 'Momos')
+    assert.equal(menuItemInput({ ...item, diet: null }).diet, null)
+  })
+
+  it('refuses wrong prices, names, markings and categories', () => {
+    for (const wrong of [
+      { priceMinor: 0 }, { priceMinor: -1 }, { priceMinor: 1.5 }, { priceMinor: '14900' }, { priceMinor: 10_000_001 }, { priceMinor: undefined },
+      { name: '' }, { name: '   ' }, { name: 7 }, { name: 'x'.repeat(81) },
+      { description: 'x'.repeat(301) }, { description: 5 }, { diet: 'MAYBE' }, { diet: undefined },
+      { categoryId: 'x' }, { categoryId: undefined }, { categoryName: 'Momos' }, { categoryId: undefined, categoryName: ' ' },
+    ]) assert.equal(menuItemInput({ ...item, ...wrong }), null, JSON.stringify(wrong))
+    for (const wrong of [null, undefined, 'x', []]) assert.equal(menuItemInput(wrong), null)
+  })
+
+  it('needs a place to offer an add-on, and allows a free one', () => {
+    const addon = { name: 'Extra dip', priceMinor: 0, categoryIds: [id], itemIds: [] }
+    assert.deepEqual(addonInput(addon), addon)
+    for (const wrong of [
+      { categoryIds: [] }, { categoryIds: ['x'] }, { categoryIds: [id, id] }, { itemIds: undefined }, { itemIds: id },
+      { priceMinor: -1 }, { priceMinor: null }, { name: '' },
+    ]) assert.equal(addonInput({ ...addon, ...wrong }), null, JSON.stringify(wrong))
+  })
+
+  it('lists only what changed, with the old and the new value', () => {
+    assert.deepEqual(
+      changedFields({ name: 'A', priceMinor: 100, offeredOn: ['x'] }, { name: 'A', priceMinor: 200, offeredOn: ['x'] }),
+      { priceMinor: { from: 100, to: 200 } },
+    )
+    assert.deepEqual(changedFields({ offeredOn: ['x'] }, { offeredOn: ['x'] }), {})
   })
 })
 

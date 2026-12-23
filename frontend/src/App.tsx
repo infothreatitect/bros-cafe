@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type FormEvent, type ReactNode } from 'react'
 import { flushSync } from 'react-dom'
 import {
   onAuthStateChanged,
@@ -9,6 +9,7 @@ import {
 import { Link, NavLink, Navigate, Route, Routes, useNavigate, useParams } from 'react-router-dom'
 import { auth } from './lib/firebase'
 import { cardsMoved, countOrders, isLate, needsSound } from './lib/kitchen'
+import { missingFromMenu, parseAddonRupees } from './lib/menu'
 import { parseRupees } from './lib/money'
 import { moneyRows, type Money } from './lib/report'
 import {
@@ -31,6 +32,7 @@ type MenuItem = {
   currency: string
   taxRateBasisPoints: number
   featured: boolean
+  version: number
   diet: 'VEG' | 'NON_VEG' | null
   addons: Addon[]
 }
@@ -334,6 +336,19 @@ function POSPage({ user }: { user: User }) {
     return line.addons.reduce((sum, addon) => line.addonIds.includes(addon.id) ? sum + addon.priceMinor : sum, line.priceMinor)
   }
 
+  // Prices, add-ons and sold-out items can change while the POS is open.
+  async function refreshMenu() {
+    const data = await apiFetch<{ categories: MenuCategory[] }>('/api/menu', user).catch(() => null)
+    if (!data) return null
+    const items = data.categories.flatMap((category) => category.items)
+    setCategories(data.categories)
+    setCart((current) => current.map((line) => {
+      const item = items.find(({ id }) => id === line.id)
+      return item ? { ...line, ...item, addonIds: line.addonIds.filter((id) => item.addons.some((addon) => addon.id === id)) } : line
+    }))
+    return items
+  }
+
   // Any change needs a new server price, so the old quote is dropped.
   function updateLine(key: string, change: Partial<POSLine>) {
     if (placing) return
@@ -369,6 +384,7 @@ function POSPage({ user }: { user: User }) {
         })
         setQuote(current)
         if (current.totalMinor !== cartSubtotal) {
+          await refreshMenu()
           setMessage(`The total is now ${formatMoney(current.totalMinor)}. Check it, then press Place order again.`)
           return
         }
@@ -383,6 +399,7 @@ function POSPage({ user }: { user: User }) {
       setQuote(null)
       setPlace('')
       setTableId('')
+      void refreshMenu()
     } catch (error) {
       // An earlier press may have saved the order. Keeping the quote until it expires makes a retry safe.
       if (!(error instanceof ApiError) || error.status >= 500) {
@@ -397,7 +414,13 @@ function POSPage({ user }: { user: User }) {
         setQuote(null)
         setMessage('The price check ran out. Press Place order again.')
       } else {
-        setMessage('The order was not accepted. An item may be sold out. Remove it and try again.')
+        // With a quote from an earlier press the order may be saved already, so that quote stays unless the server says it is not.
+        const items = !quote || error.code === 'ITEM_UNAVAILABLE' ? await refreshMenu() : null
+        if (items) setQuote(null)
+        const missing = items ? missingFromMenu(cart, items) : []
+        setMessage(missing.length > 0
+          ? `Not available any more: ${missing.join(', ')}. Change the order, then press Place order again.`
+          : 'The order was not accepted. An item may be sold out. Remove it and try again.')
       }
     } finally {
       setPlacing(false)
@@ -655,45 +678,257 @@ function KitchenPage({ user, canStep }: { user: User; canStep: boolean }) {
   )
 }
 
+type AddonRow = { id: string; name: string; priceMinor: number; active: boolean; version: number; categoryIds: string[]; itemIds: string[] }
+type MenuRequest = { path: string; method: 'POST' | 'PATCH'; body: object }
+type MenuFormProps = { user: User; onSaved: () => void; onClose: () => void }
+
+const menuProblems: Record<string, string> = {
+  NAME_TAKEN: 'That name is already used. If you cannot see it on this page, it is hidden. Open the hidden one and choose Show again.',
+  CHANGED: 'Someone else changed this while it was open here. Nothing was saved and your typing is still here. Close this and open it again to see their change.',
+  VALIDATION_ERROR: 'Nothing was saved. Check the name and the price. The highest price is ₹1,00,000.',
+}
+const menuProblem = (error: unknown) => menuProblems[error instanceof ApiError ? error.code ?? '' : '']
+  ?? 'No answer that it was saved. Check the connection, then try again.'
+
+const sendMenu = (user: User, { path, method, body }: MenuRequest) =>
+  apiFetch(path, user, { method, body: JSON.stringify(body), signal: AbortSignal.timeout(10_000) })
+
+// `read` turns the typed form into a request, or into a message about what is missing.
+function MenuDialog({ title, visibility, read, children, user, onSaved, onClose }: MenuFormProps & {
+  title: string
+  visibility?: { label: string; request: MenuRequest }
+  read: (data: FormData) => MenuRequest | string
+  children: ReactNode
+}) {
+  const dialog = useRef<HTMLDialogElement>(null)
+  const typed = useRef(false)
+  const [busy, setBusy] = useState(false)
+  const [problem, setProblem] = useState('')
+  useLayoutEffect(() => {
+    const element = dialog.current
+    element?.showModal()
+    // Closing gives the focus back to the button that opened it.
+    return () => element?.close()
+  }, [])
+  const mayLeave = () => !typed.current || window.confirm('Leave without saving what you typed?')
+
+  async function send(request: MenuRequest | string) {
+    if (typeof request === 'string') return setProblem(request)
+    setBusy(true)
+    setProblem('')
+    try {
+      await sendMenu(user, request)
+      onSaved()
+    } catch (error) {
+      setProblem(menuProblem(error))
+      setBusy(false)
+    }
+  }
+
+  return (
+    <dialog
+      className="menu-dialog"
+      ref={dialog}
+      aria-labelledby="menu-dialog-title"
+      onCancel={(event) => { event.preventDefault(); if (!busy && mayLeave()) onClose() }}
+      onClose={() => { if (dialog.current && !dialog.current.open) onClose() }}
+    >
+      <form onInput={() => { typed.current = true }} onSubmit={(event) => { event.preventDefault(); void send(read(new FormData(event.currentTarget))) }}>
+        <h2 id="menu-dialog-title">{title}</h2>
+        {children}
+        {problem && <p className="form-problem" role="alert">{problem}</p>}
+        <div className="button-row">
+          <button className="primary-button" type="submit" disabled={busy}>{busy ? 'Saving…' : 'Save'}</button>
+          <button className="quiet-button" type="button" disabled={busy} onClick={() => { if (mayLeave()) onClose() }}>Cancel</button>
+          {visibility && <button className="quiet-button" type="button" disabled={busy} onClick={() => { if (mayLeave()) void send(visibility.request) }}>{visibility.label}</button>}
+        </div>
+      </form>
+    </dialog>
+  )
+}
+
+function NameAndPrice({ name, priceMinor }: { name?: string; priceMinor?: number }) {
+  return (
+    <>
+      <label className="field-label">Name
+        <input name="name" defaultValue={name} maxLength={80} pattern=".*\S.*" title="Write a name" required autoComplete="off" />
+      </label>
+      <label className="field-label">Price in rupees
+        <input name="price" defaultValue={priceMinor === undefined ? '' : priceMinor / 100} inputMode="decimal" required autoComplete="off" />
+        {priceMinor !== undefined && <small>Price now: {formatMoney(priceMinor)}. Orders already placed keep their price.</small>}
+      </label>
+    </>
+  )
+}
+
+function ItemForm({ item, categoryId, categories, ...props }: MenuFormProps & { item?: MenuItem; categoryId?: string; categories: MenuCategory[] }) {
+  const [category, setCategory] = useState(categoryId ?? '')
+  const path = item ? `/api/menu/items/${item.id}` : '/api/menu/items'
+  function read(data: FormData): MenuRequest | string {
+    const priceMinor = parseRupees(String(data.get('price')))
+    if (!priceMinor) return 'Type the price in rupees above 0, such as 149 or 149.50.'
+    return {
+      path,
+      method: item ? 'PATCH' : 'POST',
+      body: {
+        name: data.get('name'), description: data.get('description'), priceMinor, diet: data.get('diet'), version: item?.version,
+        ...(category === 'new' ? { categoryName: data.get('categoryName') } : { categoryId: category }),
+      },
+    }
+  }
+  const visibility = item && (item.status === 'PAUSED'
+    ? { label: 'Show again', request: { path, method: 'PATCH' as const, body: { from: 'PAUSED', status: 'AVAILABLE' } } }
+    : { label: 'Hide item', request: { path, method: 'PATCH' as const, body: { from: item.status, status: 'PAUSED' } } })
+  return (
+    <MenuDialog {...props} title={item ? `Edit ${item.name}` : 'New item'} read={read} visibility={visibility}>
+      <NameAndPrice name={item?.name} priceMinor={item?.priceMinor} />
+      <label className="field-label">Category
+        <select value={category} onChange={(event) => setCategory(event.target.value)} required>
+          <option value="" disabled>Choose a category</option>
+          {categories.map(({ id, name }) => <option key={id} value={id}>{name}</option>)}
+          <option value="new">New category…</option>
+        </select>
+      </label>
+      {category === 'new' && (
+        <label className="field-label">Name of the new category
+          <input name="categoryName" maxLength={80} pattern=".*\S.*" title="Write a name" required autoComplete="off" />
+        </label>
+      )}
+      <fieldset className="place-options">
+        <legend>Veg or non-veg{item && !item.diet && ' (not marked yet)'}</legend>
+        <label><input type="radio" name="diet" value="VEG" defaultChecked={item?.diet === 'VEG'} required={!item || Boolean(item.diet)} />Veg</label>
+        <label><input type="radio" name="diet" value="NON_VEG" defaultChecked={item?.diet === 'NON_VEG'} />Non-veg</label>
+      </fieldset>
+      <label className="field-label">Description (optional)
+        <input name="description" defaultValue={item?.description} maxLength={300} autoComplete="off" />
+      </label>
+    </MenuDialog>
+  )
+}
+
+function CategoryForm({ category, ...props }: MenuFormProps & { category: MenuCategory }) {
+  return (
+    <MenuDialog {...props} title={`Rename ${category.name}`} read={(data) => ({ path: `/api/menu/categories/${category.id}`, method: 'PATCH', body: { name: data.get('name') } })}>
+      <label className="field-label">Name
+        <input name="name" defaultValue={category.name} maxLength={80} pattern=".*\S.*" title="Write a name" required autoComplete="off" />
+      </label>
+    </MenuDialog>
+  )
+}
+
+function AddonForm({ addon, categories, ...props }: MenuFormProps & { addon?: AddonRow; categories: MenuCategory[] }) {
+  const path = addon ? `/api/menu/addons/${addon.id}` : '/api/menu/addons'
+  const items = categories.flatMap((category) => category.items.filter((item) => item.status !== 'PAUSED'))
+  // Places that are not on this form stay as they are.
+  const chosen = (data: FormData, field: string, shown: { id: string }[], before: string[] = []) =>
+    [...data.getAll(field), ...before.filter((id) => !shown.some((place) => place.id === id))]
+  function read(data: FormData): MenuRequest | string {
+    const priceMinor = parseAddonRupees(String(data.get('price')))
+    if (priceMinor === null) return 'Type the price in rupees, such as 20. Type 0 when it is free.'
+    const categoryIds = chosen(data, 'categoryIds', categories, addon?.categoryIds)
+    const itemIds = chosen(data, 'itemIds', items, addon?.itemIds)
+    if (categoryIds.length + itemIds.length === 0) return 'Choose at least one category or item where it is offered.'
+    return { path, method: addon ? 'PATCH' : 'POST', body: { name: data.get('name'), priceMinor, categoryIds, itemIds, version: addon?.version } }
+  }
+  const visibility = addon && { label: addon.active ? 'Hide add-on' : 'Show again', request: { path, method: 'PATCH' as const, body: { active: !addon.active } } }
+  return (
+    <MenuDialog {...props} title={addon ? `Edit ${addon.name}` : 'New add-on'} read={read} visibility={visibility}>
+      <NameAndPrice name={addon?.name} priceMinor={addon?.priceMinor} />
+      <fieldset className="place-options">
+        <legend>Offered on every item in</legend>
+        {categories.map(({ id, name }) => <label key={id}><input type="checkbox" name="categoryIds" value={id} defaultChecked={addon?.categoryIds.includes(id)} />{name}</label>)}
+      </fieldset>
+      <details open={Boolean(addon?.itemIds.length)}>
+        <summary>Or only on single items</summary>
+        <fieldset className="place-options">
+          <legend>Offered on</legend>
+          {items.map(({ id, name }) => <label key={id}><input type="checkbox" name="itemIds" value={id} defaultChecked={addon?.itemIds.includes(id)} />{name}</label>)}
+        </fieldset>
+      </details>
+    </MenuDialog>
+  )
+}
+
 function MenuPage({ user, canEdit }: { user: User; canEdit: boolean }) {
   const [categories, setCategories] = useState<MenuCategory[]>([])
+  const [addons, setAddons] = useState<AddonRow[]>([])
   const [message, setMessage] = useState('')
-  const load = useCallback(() => apiFetch<{ categories: MenuCategory[] }>('/api/menu', user), [user])
-  const refresh = useCallback(async () => {
-    await load().then((data) => setCategories(data.categories)).catch(() => setMessage('Could not load menu'))
-  }, [load])
-  useEffect(() => {
-    let active = true
-    void load().then((data) => {
-      if (active) setCategories(data.categories)
-    }).catch(() => {
-      if (active) setMessage('Could not load menu')
-    })
-    return () => { active = false }
-  }, [load])
+  const [form, setForm] = useState<ReactNode>(null)
+  const refresh = useCallback(() => Promise.all([
+    apiFetch<{ categories: MenuCategory[] }>('/api/menu', user),
+    canEdit ? apiFetch<{ addons: AddonRow[] }>('/api/menu/addons', user) : { addons: [] },
+  ]).then(([menu, extras]) => {
+    setCategories(menu.categories)
+    setAddons(extras.addons)
+  }).catch(() => setMessage('Could not load the menu. What you see here may be old.')), [user, canEdit])
+  useEffect(() => { void refresh() }, [refresh])
+
+  const formProps = {
+    user,
+    onSaved: () => { setForm(null); setMessage('Saved.'); void refresh() },
+    onClose: () => { setForm(null); void refresh() },
+  }
+  function openForm(next: ReactNode) {
+    setMessage('')
+    setForm(next)
+  }
   async function toggleItem(item: MenuItem) {
+    setMessage('')
     const status = item.status === 'AVAILABLE' ? 'SOLD_OUT' : 'AVAILABLE'
-    await apiFetch(`/api/menu/items/${item.id}`, user, { method: 'PATCH', body: JSON.stringify({ status }) }).catch(() => setMessage('Could not update item'))
+    await sendMenu(user, { path: `/api/menu/items/${item.id}`, method: 'PATCH', body: { from: item.status, status } })
+      .catch((error) => setMessage(`${item.name}: ${error instanceof ApiError && error.code === 'CHANGED' ? 'someone else changed this. Look again.' : menuProblem(error)}`))
     await refresh()
   }
+
+  const row = (item: MenuItem, category: MenuCategory) => (
+    <div className="menu-manager-row" key={item.id}>
+      <div><strong>{item.name}</strong>{item.description && <span>{item.description}</span>}<DietMark diet={item.diet} />{item.addons.length > 0 && <span>Add-ons: {item.addons.map((addon) => `${addon.name} ${formatMoney(addon.priceMinor)}`).join(', ')}</span>}</div>
+      <strong>{formatMoney(item.priceMinor)}</strong>
+      <div className="row-buttons">
+        {item.status !== 'PAUSED' && <button className={item.status === 'AVAILABLE' ? 'status-button available' : 'status-button blocked'} type="button" aria-label={`${item.name}: ${menuStatusLabels[item.status] ?? item.status}`} disabled={!canEdit} onClick={() => void toggleItem(item)}>{menuStatusLabels[item.status] ?? item.status}</button>}
+        {canEdit && <button className="quiet-button" type="button" aria-label={`Edit ${item.name}`} onClick={() => openForm(<ItemForm {...formProps} item={item} categoryId={category.id} categories={categories} />)}>Edit</button>}
+      </div>
+    </div>
+  )
+  const shown = categories.map((category) => ({ category, items: category.items.filter((item) => item.status !== 'PAUSED') })).filter(({ items }) => items.length > 0)
+  const hidden = categories.flatMap((category) => category.items.filter((item) => item.status === 'PAUSED').map((item) => row(item, category)))
+
   return (
     <section>
-      <PageHeader eyebrow="MENU MANAGEMENT" title="Menu" action={<button className="primary-button liquid-button" onClick={() => void refresh()}>Refresh</button>} />
-      {message && <p className="notice glass-panel">{message}</p>}
+      <PageHeader eyebrow="MENU MANAGEMENT" title="Menu" action={(
+        <div className="row-buttons">
+          <button className="quiet-button" type="button" onClick={() => { setMessage(''); void refresh() }}>Refresh</button>
+          {canEdit && <button className="primary-button" type="button" onClick={() => openForm(<ItemForm {...formProps} categories={categories} />)}>Add item</button>}
+        </div>
+      )} />
+      <div role="status">{message && <p className="notice glass-panel">{message}</p>}</div>
       <div className="menu-management">
-        {categories.map((category) => (
+        {shown.map(({ category, items }) => (
           <article className="panel glass-panel" key={category.id}>
-            <div className="panel-heading"><div><p className="eyebrow">CATEGORY</p><h2>{category.name}</h2></div></div>
-            {category.items.map((item) => (
-              <div className="menu-manager-row" key={item.id}>
-                <div><strong>{item.name}</strong>{item.description && <span>{item.description}</span>}<DietMark diet={item.diet} />{item.addons.length > 0 && <span>Add-ons: {item.addons.map((addon) => `${addon.name} ${formatMoney(addon.priceMinor)}`).join(', ')}</span>}</div>
-                <strong>{formatMoney(item.priceMinor)}</strong>
-                <button className={item.status === 'AVAILABLE' ? 'status-button available' : 'status-button blocked'} type="button" aria-label={`${item.name}: ${menuStatusLabels[item.status] ?? item.status}`} disabled={!canEdit} onClick={() => void toggleItem(item)}>{menuStatusLabels[item.status] ?? item.status}</button>
+            <div className="panel-heading"><div><p className="eyebrow">CATEGORY</p><h2>{category.name}</h2></div>{canEdit && <button className="quiet-button" type="button" aria-label={`Rename ${category.name}`} onClick={() => openForm(<CategoryForm {...formProps} category={category} />)}>Rename</button>}</div>
+            {items.map((item) => row(item, category))}
+          </article>
+        ))}
+        {canEdit && (
+          <article className="panel glass-panel">
+            <div className="panel-heading"><div><p className="eyebrow">EXTRAS</p><h2>Add-ons</h2></div><button className="quiet-button" type="button" onClick={() => openForm(<AddonForm {...formProps} categories={categories} />)}>New add-on</button></div>
+            {addons.map((addon) => (
+              <div className="menu-manager-row" key={addon.id}>
+                <div><strong>{addon.name}</strong>{!addon.active && <span>Hidden</span>}</div>
+                <strong>{formatMoney(addon.priceMinor)}</strong>
+                <button className="quiet-button" type="button" aria-label={`Edit ${addon.name}`} onClick={() => openForm(<AddonForm {...formProps} addon={addon} categories={categories} />)}>Edit</button>
               </div>
             ))}
           </article>
-        ))}
+        )}
+        {hidden.length > 0 && (
+          <article className="panel glass-panel">
+            <div className="panel-heading"><div><p className="eyebrow">NOT ON THE POS</p><h2>Hidden items</h2></div></div>
+            {hidden}
+          </article>
+        )}
       </div>
+      {form}
     </section>
   )
 }

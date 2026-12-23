@@ -351,13 +351,23 @@ h2 { margin-bottom: 0; color: #f6fbfc; font-size: 1.08rem; letter-spacing: -.015
 .kds-finished div > span:not(.status-chip) { flex: 1; min-width: 10rem; color: #aabcc3; overflow-wrap: anywhere; }
 
 .menu-management { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .75rem; }
-.menu-manager-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: .65rem; min-height: 4.7rem; border-bottom: 1px solid rgba(161,214,218,.06); }
-.menu-manager-row div { display: grid; gap: .25rem; }
-.menu-manager-row div strong { font-size: .82rem; }
-.menu-manager-row div span { color: #7f969f; font-size: .68rem; }
+.menu-manager-row { display: grid; grid-template-columns: minmax(0,1fr) auto auto; align-items: center; gap: .65rem; padding: .5rem 0; min-height: 4.7rem; border-bottom: 1px solid rgba(161,214,218,.06); }
+.menu-manager-row > div:first-child { display: grid; gap: .25rem; }
+.row-buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .5rem; }
+.menu-manager-row > div:first-child strong { font-size: .82rem; }
+.menu-manager-row > div:first-child span { color: #7f969f; font-size: .68rem; }
 .status-button { min-height: 2.75rem; padding: .45rem .6rem; border: 1px solid transparent; border-radius: .55rem; cursor: pointer; font-size: .62rem; font-weight: 800; }
 .status-button:disabled { cursor: default; }
 .status-button.available { color: #86dbc1; background: rgba(68,184,146,.09); }
+.menu-dialog { width: min(34rem, calc(100vw - 1.5rem)); max-height: calc(100dvh - 1.5rem); margin: auto; padding: 1.25rem; overflow-y: auto; border: 1px solid rgba(155,203,211,.24); border-radius: 1rem; color: #e6f0f1; background: #0c1a21; }
+.menu-dialog::backdrop { background: rgba(2,7,10,.72); }
+.menu-dialog h2 { margin: 0 0 1rem; }
+.menu-dialog .field-label { margin-bottom: .85rem; font-size: .82rem; }
+.menu-dialog .field-label input, .menu-dialog .field-label select { width: 100%; font-size: 1rem; }
+.menu-dialog small { color: #b9cbd1; font-size: .8rem; }
+.menu-management .quiet-button { padding: .45rem .8rem; font-size: .8rem; }
+.menu-dialog summary { min-height: 2.75rem; padding: .65rem 0; color: #dcebee; font-size: .85rem; cursor: pointer; }
+.form-problem { margin: .75rem 0 0; color: #ffc9c5; line-height: 1.5; }
 .status-button.blocked { color: #ecb56d; background: rgba(235,174,78,.09); }
 
 .table-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: .75rem; }
