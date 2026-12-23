@@ -122,6 +122,8 @@ Open `http://127.0.0.1:5000` and sign in with an email and password from
 | `cashier@test.local` | Cashier | `/reports` |
 | `kitchen@test.local` | Kitchen staff | `/pos` |
 
+To try everything yourself, step by step, use [Try the app](TRY_THE_APP.md).
+
 ## 7. Check every role automatically
 
 With the app running and the accounts created:
