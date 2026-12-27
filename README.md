@@ -1,5 +1,7 @@
 # The Food Exchange by Bros
 
+**New developer? Start with [the developer handover](docs/DEVELOPER_HANDOVER.md).**
+
 Phase 1 foundation is in progress. It runs only on a local computer: a staff web app, local Firebase Auth/Functions/Hosting emulators, and a PostgreSQL development database on Neon. See `PROJECT_STATUS.md` for what works today.
 
 ## Local development

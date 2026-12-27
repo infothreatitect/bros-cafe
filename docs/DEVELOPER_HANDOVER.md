@@ -181,6 +181,20 @@ café's money and orders:
 Also keep keyboard use, visible focus and large touch targets. The kitchen uses a tablet, the staff
 use phones, and the bill prints at 80 mm.
 
+**Small problems we already know about**, all in `App.tsx`:
+
+- After signing in, the page can stay on "Checking your staff access…" forever if the server does not
+  answer. The request to `/api/me` in `App` has no time limit. Add one, with a way to try again.
+- `apiFetch` has no time limit of its own. Only the kitchen screen, Overview and Reports set one.
+- Orders and Audit log show an empty list when loading failed, which breaks rule 5.
+- There is no favicon.
+
+The first pages after a start can take more than 10 seconds and may say "could not be loaded". Reload them.
+
+On your own computer, the local test server starts one helper program (about 120 MB) for each request
+that arrives at the same moment. With many windows open it can fill the memory and stop answering. Close
+some windows and restart it.
+
 ## 6. Which documents to trust
 
 1. This file and the code.
